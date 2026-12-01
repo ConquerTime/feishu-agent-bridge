@@ -1,0 +1,73 @@
+import type { BotConfig } from '../../shared/types'
+import type { ParsedFeishuMessage } from '../feishu/messageParser'
+
+export interface RuleEvalResult {
+  allowed: boolean
+  reason?: string
+}
+
+export type BuiltinCommand =
+  | { kind: 'help' }
+  | { kind: 'reset' }
+  | { kind: 'status' }
+  | { kind: 'session'; selection: string }
+  | { kind: 'agent'; targetAgent: string }
+  | { kind: 'model'; targetModel: string }
+
+export function evaluateTriggerRules(bot: BotConfig, msg: ParsedFeishuMessage): RuleEvalResult {
+  const { triggers } = bot
+
+  if (msg.senderOpenId && triggers.denyUsers.includes(msg.senderOpenId)) {
+    return { allowed: false, reason: 'sender_denied' }
+  }
+  if (triggers.denyChats.includes(msg.chatId)) {
+    return { allowed: false, reason: 'chat_denied' }
+  }
+
+  if (triggers.whitelistOnly) {
+    const userAllowed =
+      Boolean(msg.senderOpenId) &&
+      (triggers.allowUsers.includes(msg.senderOpenId) ||
+        triggers.adminUsers.includes(msg.senderOpenId))
+    const chatAllowed = triggers.allowChats.includes(msg.chatId)
+    if (!userAllowed && !chatAllowed) {
+      return { allowed: false, reason: 'not_in_whitelist' }
+    }
+  }
+
+  if (msg.chatType === 'p2p') {
+    if (!triggers.replyAllP2P) {
+      return { allowed: false, reason: 'p2p_disabled' }
+    }
+  } else {
+    if (triggers.groupRequireMention && !msg.mentionedBot) {
+      return { allowed: false, reason: 'group_mention_required' }
+    }
+  }
+
+  return { allowed: true }
+}
+
+export function isBotAdmin(bot: BotConfig, senderOpenId: string): boolean {
+  if (!senderOpenId) return false
+  return bot.triggers.adminUsers.includes(senderOpenId)
+}
+
+export function parseBuiltinCommand(text: string): BuiltinCommand | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('/')) return null
+
+  const parts = trimmed.split(/\s+/)
+  const cmd = parts[0]?.toLowerCase()
+  if (cmd === '/help') return { kind: 'help' }
+  if (cmd === '/reset') return { kind: 'reset' }
+  if (cmd === '/session') return { kind: 'session', selection: parts.slice(1).join(' ') }
+  if (cmd === '/status') return { kind: 'status' }
+  if (cmd === '/agent') {
+    return { kind: 'agent', targetAgent: (parts[1] ?? '').trim().toLowerCase() }
+  }
+  if (cmd === '/model') {
+    return { kind: 'model', targetModel: parts.slice(1).join(' ').trim() }
+  }
+  return null
+}

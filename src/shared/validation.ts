@@ -1,0 +1,232 @@
+import type {
+  BotCreateInput,
+  BotTriggerRules,
+  BotUpdateInput,
+  FeishuDomain,
+  ReplyStyle,
+  SafetyMode,
+  TestConnectionInput
+} from './types'
+
+export class ValidationError extends Error {
+  readonly code = 'invalid_params' as const
+  constructor(message: string) {
+    super(message)
+    this.name = 'ValidationError'
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function requireString(obj: Record<string, unknown>, key: string, maxLen = 4096): string {
+  const val = obj[key]
+  if (typeof val !== 'string' || val.trim().length === 0) {
+    throw new ValidationError(`Field "${key}" must be a non-empty string.`)
+  }
+  if (val.length > maxLen) {
+    throw new ValidationError(`Field "${key}" exceeds max length ${maxLen}.`)
+  }
+  return val.trim()
+}
+
+function optionalString(obj: Record<string, unknown>, key: string, maxLen = 16384): string | undefined {
+  const val = obj[key]
+  if (val === undefined || val === null) return undefined
+  if (typeof val !== 'string') {
+    throw new ValidationError(`Field "${key}" must be a string.`)
+  }
+  if (val.length > maxLen) {
+    throw new ValidationError(`Field "${key}" exceeds max length ${maxLen}.`)
+  }
+  return val
+}
+
+function parseDomain(val: unknown): FeishuDomain {
+  if (val === 'feishu' || val === 'lark') return val
+  throw new ValidationError('Field "domain" must be "feishu" or "lark".')
+}
+
+function parseReplyStyle(val: unknown): ReplyStyle | undefined {
+  if (val === undefined) return undefined
+  if (val === 'stream' || val === 'once') return val
+  throw new ValidationError('Field "replyStyle" must be "stream" or "once".')
+}
+
+function parseSafetyMode(val: unknown): SafetyMode | undefined {
+  if (val === undefined) return undefined
+  if (val === 'read-only' || val === 'confirm' || val === 'full') return val
+  throw new ValidationError('Field "safetyMode" must be "read-only", "confirm", or "full".')
+}
+
+function parseStringArray(val: unknown, field: string): string[] | undefined {
+  if (val === undefined) return undefined
+  if (!Array.isArray(val)) {
+    throw new ValidationError(`Field "${field}" must be an array of strings.`)
+  }
+  const out: string[] = []
+  for (const item of val) {
+    if (typeof item !== 'string') {
+      throw new ValidationError(`Field "${field}" must contain only strings.`)
+    }
+    const trimmed = item.trim()
+    if (trimmed.length > 0 && !out.includes(trimmed)) {
+      out.push(trimmed)
+    }
+  }
+  return out
+}
+
+function parseNumberRange(
+  val: unknown,
+  field: string,
+  min: number,
+  max: number
+): number | undefined {
+  if (val === undefined) return undefined
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    throw new ValidationError(`Field "${field}" must be a finite number.`)
+  }
+  const rounded = Math.round(val)
+  if (rounded < min || rounded > max) {
+    throw new ValidationError(`Field "${field}" must be between ${min} and ${max}.`)
+  }
+  return rounded
+}
+
+function parsePartialTriggers(val: unknown): Partial<BotTriggerRules> | undefined {
+  if (val === undefined) return undefined
+  if (!isRecord(val)) {
+    throw new ValidationError('Field "triggers" must be an object.')
+  }
+  const out: Partial<BotTriggerRules> = {}
+  if (val.replyAllP2P !== undefined) {
+    if (typeof val.replyAllP2P !== 'boolean') {
+      throw new ValidationError('Field "triggers.replyAllP2P" must be boolean.')
+    }
+    out.replyAllP2P = val.replyAllP2P
+  }
+  if (val.groupRequireMention !== undefined) {
+    if (typeof val.groupRequireMention !== 'boolean') {
+      throw new ValidationError('Field "triggers.groupRequireMention" must be boolean.')
+    }
+    out.groupRequireMention = val.groupRequireMention
+  }
+  if (val.whitelistOnly !== undefined) {
+    if (typeof val.whitelistOnly !== 'boolean') {
+      throw new ValidationError('Field "triggers.whitelistOnly" must be boolean.')
+    }
+    out.whitelistOnly = val.whitelistOnly
+  }
+  const allowUsers = parseStringArray(val.allowUsers, 'triggers.allowUsers')
+  if (allowUsers !== undefined) out.allowUsers = allowUsers
+  const allowChats = parseStringArray(val.allowChats, 'triggers.allowChats')
+  if (allowChats !== undefined) out.allowChats = allowChats
+  const denyUsers = parseStringArray(val.denyUsers, 'triggers.denyUsers')
+  if (denyUsers !== undefined) out.denyUsers = denyUsers
+  const denyChats = parseStringArray(val.denyChats, 'triggers.denyChats')
+  if (denyChats !== undefined) out.denyChats = denyChats
+  const adminUsers = parseStringArray(val.adminUsers, 'triggers.adminUsers')
+  if (adminUsers !== undefined) out.adminUsers = adminUsers
+  return out
+}
+
+export function validateBotCreateInput(raw: unknown): BotCreateInput {
+  if (!isRecord(raw)) {
+    throw new ValidationError('Bot create payload must be an object.')
+  }
+  const name = requireString(raw, 'name', 80)
+  const domain = parseDomain(raw.domain)
+  const appId = requireString(raw, 'appId', 128)
+  const appSecret = requireString(raw, 'appSecret', 256)
+
+  return {
+    name,
+    description: optionalString(raw, 'description', 300)?.trim() ?? '',
+    avatarDataUri: optionalString(raw, 'avatarDataUri', 256_000),
+    botOpenId: optionalString(raw, 'botOpenId', 128)?.trim(),
+    domain,
+    appId,
+    appSecret,
+    verificationToken: optionalString(raw, 'verificationToken', 256)?.trim(),
+    encryptKey: optionalString(raw, 'encryptKey', 256)?.trim(),
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : false,
+    systemPrompt: optionalString(raw, 'systemPrompt', 32_000) ?? '',
+    agentId: optionalString(raw, 'agentId', 64)?.trim() ?? '',
+    model: optionalString(raw, 'model', 128)?.trim() ?? '',
+    cwd: optionalString(raw, 'cwd', 1024)?.trim() ?? '',
+    triggers: parsePartialTriggers(raw.triggers),
+    replyStyle: parseReplyStyle(raw.replyStyle),
+    safetyMode: parseSafetyMode(raw.safetyMode),
+    timeoutSec: parseNumberRange(raw.timeoutSec, 'timeoutSec', 10, 600),
+    maxConcurrency: parseNumberRange(raw.maxConcurrency, 'maxConcurrency', 1, 10),
+    maxHistoryTurns: parseNumberRange(raw.maxHistoryTurns, 'maxHistoryTurns', 1, 50)
+  }
+}
+
+export function validateBotUpdateInput(raw: unknown): BotUpdateInput {
+  if (!isRecord(raw)) {
+    throw new ValidationError('Bot update payload must be an object.')
+  }
+  const id = requireString(raw, 'id', 64)
+  const out: BotUpdateInput = { id }
+  if (raw.name !== undefined) out.name = requireString(raw, 'name', 80)
+  if (raw.description !== undefined) out.description = optionalString(raw, 'description', 300)?.trim()
+  if (raw.avatarDataUri !== undefined) out.avatarDataUri = optionalString(raw, 'avatarDataUri', 256_000)
+  if (raw.botOpenId !== undefined) out.botOpenId = optionalString(raw, 'botOpenId', 128)?.trim()
+  if (raw.domain !== undefined) out.domain = parseDomain(raw.domain)
+  if (raw.appId !== undefined) out.appId = requireString(raw, 'appId', 128)
+  if (raw.appSecret !== undefined) out.appSecret = optionalString(raw, 'appSecret', 256)?.trim()
+  if (raw.verificationToken !== undefined) {
+    out.verificationToken = optionalString(raw, 'verificationToken', 256)?.trim()
+  }
+  if (raw.encryptKey !== undefined) out.encryptKey = optionalString(raw, 'encryptKey', 256)?.trim()
+  if (raw.enabled !== undefined) {
+    if (typeof raw.enabled !== 'boolean') throw new ValidationError('Field "enabled" must be boolean.')
+    out.enabled = raw.enabled
+  }
+  if (raw.systemPrompt !== undefined) out.systemPrompt = optionalString(raw, 'systemPrompt', 32_000)
+  if (raw.agentId !== undefined) out.agentId = optionalString(raw, 'agentId', 64)?.trim()
+  if (raw.model !== undefined) out.model = optionalString(raw, 'model', 128)?.trim()
+  if (raw.cwd !== undefined) out.cwd = optionalString(raw, 'cwd', 1024)?.trim()
+  if (raw.triggers !== undefined) out.triggers = parsePartialTriggers(raw.triggers)
+  if (raw.replyStyle !== undefined) out.replyStyle = parseReplyStyle(raw.replyStyle)
+  if (raw.safetyMode !== undefined) out.safetyMode = parseSafetyMode(raw.safetyMode)
+  if (raw.timeoutSec !== undefined) out.timeoutSec = parseNumberRange(raw.timeoutSec, 'timeoutSec', 10, 600)
+  if (raw.maxConcurrency !== undefined) {
+    out.maxConcurrency = parseNumberRange(raw.maxConcurrency, 'maxConcurrency', 1, 10)
+  }
+  if (raw.maxHistoryTurns !== undefined) {
+    out.maxHistoryTurns = parseNumberRange(raw.maxHistoryTurns, 'maxHistoryTurns', 1, 50)
+  }
+  return out
+}
+
+export function validateTestConnectionInput(raw: unknown): TestConnectionInput {
+  if (!isRecord(raw)) {
+    throw new ValidationError('Test connection payload must be an object.')
+  }
+  const domain = parseDomain(raw.domain)
+  const appId = requireString(raw, 'appId', 128)
+  const appSecret = optionalString(raw, 'appSecret', 256)?.trim()
+  const botId = optionalString(raw, 'botId', 64)?.trim()
+  if (!appSecret && !botId) {
+    throw new ValidationError('Either "appSecret" or "botId" is required.')
+  }
+  return { domain, appId, appSecret, botId }
+}
+
+export function validateIdInput(raw: unknown): { id: string } {
+  if (!isRecord(raw)) throw new ValidationError('Payload must be an object.')
+  return { id: requireString(raw, 'id', 64) }
+}
+
+export function validateToggleInput(raw: unknown): { id: string; enabled: boolean } {
+  if (!isRecord(raw)) throw new ValidationError('Payload must be an object.')
+  const id = requireString(raw, 'id', 64)
+  if (typeof raw.enabled !== 'boolean') {
+    throw new ValidationError('Field "enabled" must be boolean.')
+  }
+  return { id, enabled: raw.enabled }
+}

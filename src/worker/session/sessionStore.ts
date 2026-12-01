@@ -1,0 +1,253 @@
+import type { OrcaWorkerApi } from 'orca/worker'
+import type { SessionRecord, SessionTurn } from '../../shared/types'
+import { callHostWithRetry } from '../store/hostCall.ts'
+
+const SESSIONS_STORAGE_KEY = 'fab:sessions:v1'
+const MAX_TOTAL_SESSIONS = 100
+const MAX_TURN_CHARS = 4000
+
+export function makeSessionKey(
+  chatType: 'p2p' | 'group',
+  chatId: string,
+  senderOpenId: string
+): string {
+  return chatType === 'group' ? `group:${chatId}` : `p2p:${senderOpenId || chatId}`
+}
+
+export class SessionStore {
+  private readonly sessions = new Map<string, SessionRecord>()
+  private readonly orca?: OrcaWorkerApi
+
+  constructor(orca?: OrcaWorkerApi) {
+    this.orca = orca
+  }
+
+  private mapKey(botId: string, sessionKey: string): string {
+    return `${botId}::${sessionKey}`
+  }
+
+  async load(): Promise<void> {
+    if (!this.orca || !this.orca.host.has('storage.get')) return
+    try {
+      const res = await callHostWithRetry(() =>
+        this.orca!.host.call('storage.get', { key: SESSIONS_STORAGE_KEY })
+      )
+      if (Array.isArray(res.value)) {
+        for (const raw of res.value) {
+          const rec = raw as unknown as SessionRecord
+          if (rec && typeof rec.botId === 'string' && typeof rec.sessionKey === 'string') {
+            this.sessions.set(this.mapKey(rec.botId, rec.sessionKey), rec)
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt/absent session cache
+    }
+  }
+
+  private async persist(): Promise<void> {
+    if (!this.orca || !this.orca.host.has('storage.set')) return
+    const list = JSON.parse(
+      JSON.stringify(
+        Array.from(this.sessions.values())
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, MAX_TOTAL_SESSIONS)
+      )
+    )
+    await callHostWithRetry(() =>
+      this.orca!.host.call('storage.set', {
+        key: SESSIONS_STORAGE_KEY,
+        value: list as import('orca/worker').JsonValue
+      })
+    ).catch(() => undefined)
+  }
+
+  listByBot(botId: string): SessionRecord[] {
+    return Array.from(this.sessions.values())
+      .filter((s) => s.botId === botId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  listAll(): SessionRecord[] {
+    return Array.from(this.sessions.values()).sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  get(botId: string, sessionKey: string): SessionRecord | undefined {
+    return this.sessions.get(this.mapKey(botId, sessionKey))
+  }
+
+  async appendTurn(params: {
+    botId: string
+    sessionKey: string
+    chatId: string
+    chatType: 'p2p' | 'group'
+    senderOpenId?: string
+    userText: string
+    assistantText: string
+    maxHistoryTurns: number
+  }): Promise<SessionRecord> {
+    const key = this.mapKey(params.botId, params.sessionKey)
+    const now = Date.now()
+    const existing = this.sessions.get(key)
+    const turns: SessionTurn[] = existing ? [...existing.turns] : []
+    turns.push(
+      { role: 'user', content: params.userText.slice(0, MAX_TURN_CHARS), timestamp: now },
+      { role: 'assistant', content: params.assistantText.slice(0, MAX_TURN_CHARS), timestamp: now }
+    )
+
+    const maxEntries = Math.max(1, params.maxHistoryTurns) * 2
+    const trimmed = turns.length > maxEntries ? turns.slice(turns.length - maxEntries) : turns
+
+    const rec: SessionRecord = {
+      sessionKey: params.sessionKey,
+      botId: params.botId,
+      chatId: params.chatId,
+      chatType: params.chatType,
+      senderOpenId: params.senderOpenId,
+      agentIdOverride: existing?.agentIdOverride,
+      modelOverride: existing?.modelOverride,
+      orcaSessionId: existing?.orcaSessionId,
+      orcaHandle: existing?.orcaHandle,
+      orcaSurface: existing?.orcaSurface,
+      turns: trimmed,
+      updatedAt: now
+    }
+    this.sessions.set(key, rec)
+    await this.persist()
+    return rec
+  }
+
+  async bindOrcaSession(params: {
+    botId: string
+    sessionKey: string
+    chatId: string
+    chatType: 'p2p' | 'group'
+    senderOpenId?: string
+    orcaSessionId: string
+    orcaHandle: string
+    orcaSurface: 'chat' | 'terminal'
+  }): Promise<SessionRecord> {
+    const key = this.mapKey(params.botId, params.sessionKey)
+    const existing = this.sessions.get(key)
+    const rec: SessionRecord = existing
+      ? {
+          ...existing,
+          turns: existing.orcaSessionId === params.orcaSessionId ? existing.turns : [],
+          orcaSessionId: params.orcaSessionId,
+          orcaHandle: params.orcaHandle,
+          orcaSurface: params.orcaSurface,
+          updatedAt: Date.now()
+        }
+      : {
+          sessionKey: params.sessionKey,
+          botId: params.botId,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          senderOpenId: params.senderOpenId,
+          orcaSessionId: params.orcaSessionId,
+          orcaHandle: params.orcaHandle,
+          orcaSurface: params.orcaSurface,
+          turns: [],
+          updatedAt: Date.now()
+        }
+    this.sessions.set(key, rec)
+    await this.persist()
+    return rec
+  }
+
+  isBoundElsewhere(id: string, botId: string, sessionKey: string): boolean {
+    return this.listAll().some(s => s.orcaSessionId === id && (s.botId !== botId || s.sessionKey !== sessionKey))
+  }
+
+  async clearOrcaBinding(botId: string, sessionKey: string): Promise<void> {
+    const key = this.mapKey(botId, sessionKey)
+    const existing = this.sessions.get(key)
+    if (!existing) return
+    const next: SessionRecord = { ...existing, turns: [], updatedAt: Date.now() }
+    delete next.orcaSessionId
+    delete next.orcaHandle
+    delete next.orcaSurface
+    this.sessions.set(key, next)
+    await this.persist()
+  }
+
+  async setAgentOverride(
+    botId: string,
+    sessionKey: string,
+    chatId: string,
+    chatType: 'p2p' | 'group',
+    agentId: string
+  ): Promise<SessionRecord> {
+    const key = this.mapKey(botId, sessionKey)
+    const existing = this.sessions.get(key)
+    const rec: SessionRecord = existing
+      ? {
+          ...existing,
+          agentIdOverride: agentId,
+          // Switching agent starts a fresh Orca session for the new agent
+          orcaSessionId: undefined,
+          orcaHandle: undefined,
+          orcaSurface: undefined,
+          updatedAt: Date.now()
+        }
+      : {
+          sessionKey,
+          botId,
+          chatId,
+          chatType,
+          agentIdOverride: agentId,
+          turns: [],
+          updatedAt: Date.now()
+        }
+    this.sessions.set(key, rec)
+    await this.persist()
+    return rec
+  }
+
+  async setModelOverride(
+    botId: string,
+    sessionKey: string,
+    chatId: string,
+    chatType: 'p2p' | 'group',
+    model: string | undefined
+  ): Promise<SessionRecord> {
+    const key = this.mapKey(botId, sessionKey)
+    const existing = this.sessions.get(key)
+    const rec: SessionRecord = existing
+      ? { ...existing, modelOverride: model, updatedAt: Date.now() }
+      : {
+          sessionKey,
+          botId,
+          chatId,
+          chatType,
+          modelOverride: model,
+          turns: [],
+          updatedAt: Date.now()
+        }
+    this.sessions.set(key, rec)
+    await this.persist()
+    return rec
+  }
+
+  async clear(botId: string, sessionKey?: string): Promise<void> {
+    if (sessionKey) {
+      this.sessions.delete(this.mapKey(botId, sessionKey))
+    } else {
+      for (const [k, rec] of this.sessions.entries()) {
+        if (rec.botId === botId) this.sessions.delete(k)
+      }
+    }
+    await this.persist()
+  }
+
+  buildPromptWithContext(botId: string, sessionKey: string, userMessage: string): string {
+    const rec = this.get(botId, sessionKey)
+    if (!rec || rec.turns.length === 0) {
+      return userMessage
+    }
+    const historyLines = rec.turns.map(
+      (t) => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.content}`
+    )
+    return `Previous conversation context:\n${historyLines.join('\n\n')}\n\nCurrent user message:\n${userMessage}`
+  }
+}
