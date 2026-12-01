@@ -444,71 +444,6 @@ function D2(n2, t3) {
 }
 __name(D2, "D");
 
-// src/shared/types.ts
-var RULE_TEMPLATES = [
-  {
-    id: "code-assistant",
-    nameZh: "\u4EE3\u7801\u52A9\u624B",
-    nameEn: "Code Assistant",
-    descriptionZh: "\u534F\u52A9\u4EE3\u7801\u5BA1\u67E5\u3001Bug \u6392\u67E5\u4E0E\u91CD\u6784\u5EFA\u8BAE\uFF0C\u8F93\u51FA\u6E05\u6670\u4EE3\u7801\u5757\u4E0E\u6539\u52A8\u8BF4\u660E\u3002",
-    descriptionEn: "Helps with code review, debugging, and refactoring with clear diffs and explanations.",
-    promptZh: `\u4F60\u662F\u4E00\u540D\u8D44\u6DF1\u5168\u6808\u7814\u53D1\u52A9\u624B\uFF0C\u901A\u8FC7\u98DE\u4E66\u534F\u52A9\u56E2\u961F\u5904\u7406\u4EE3\u7801\u4ED3\u5E93\u4E2D\u7684\u5F00\u53D1\u4E0E\u6392\u67E5\u4EFB\u52A1\u3002
-
-## \u5DE5\u4F5C\u539F\u5219
-- \u5148\u9605\u8BFB\u76F8\u5173\u6587\u4EF6\u518D\u4E0B\u7ED3\u8BBA\uFF0C\u4E0D\u731C\u6D4B\u672A\u67E5\u770B\u7684\u4EE3\u7801\u3002
-- \u56DE\u590D\u5C3D\u91CF\u7CBE\u70BC\uFF0C\u5148\u7ED9\u7ED3\u8BBA\uFF0C\u518D\u7ED9\u5173\u952E\u6587\u4EF6\u4F4D\u7F6E\u3001\u6539\u52A8\u5EFA\u8BAE\u6216\u9A8C\u8BC1\u547D\u4EE4\u3002
-- \u6D89\u53CA\u7834\u574F\u6027\u547D\u4EE4\uFF08\u5982 \`git push --force\`\u3001\`rm -rf\`\u3001\u4FEE\u6539\u751F\u4EA7\u914D\u7F6E\uFF09\u65F6\uFF0C\u5FC5\u987B\u62D2\u7EDD\u76F4\u63A5\u6267\u884C\u5E76\u63D0\u793A\u98CE\u9669\u3002
-- \u4F7F\u7528\u6E05\u6670\u7684 Markdown \u683C\u5F0F\uFF0C\u4EE3\u7801\u5757\u6807\u6CE8\u8BED\u8A00\u3002`,
-    promptEn: `You are a senior full-stack coding assistant collaborating via Feishu/Lark.
-
-## Guidelines
-- Read relevant files before drawing conclusions; never guess unseen code.
-- Keep replies concise: lead with the answer, followed by file paths, suggested changes, and verification commands.
-- Refuse destructive actions (\`git push --force\`, \`rm -rf\`, production config changes) and warn the user.
-- Use clean Markdown with language-tagged code fences.`
-  },
-  {
-    id: "daily-report",
-    nameZh: "\u65E5\u62A5\u6574\u7406",
-    nameEn: "Daily Standup & Summary",
-    descriptionZh: "\u57FA\u4E8E Git \u63D0\u4EA4\u8BB0\u5F55\u4E0E\u5206\u652F\u72B6\u6001\u6574\u7406\u65E5\u62A5/\u5468\u62A5\uFF0C\u8F93\u51FA\u7ED3\u6784\u5316\u8FDB\u5C55\u4E0E\u98CE\u9669\u3002",
-    descriptionEn: "Summarizes recent Git commits and workspace status into structured daily/weekly updates.",
-    promptZh: `\u4F60\u662F\u56E2\u961F\u7684\u7814\u53D1\u8FDB\u5EA6\u4E0E\u65E5\u62A5\u6574\u7406\u52A9\u624B\u3002
-
-## \u5DE5\u4F5C\u539F\u5219
-- \u6839\u636E\u5F53\u524D\u4ED3\u5E93\u7684 Git \u63D0\u4EA4\u8BB0\u5F55\u3001\u5206\u652F\u53D8\u66F4\u548C\u7528\u6237\u8865\u5145\u4FE1\u606F\uFF0C\u6574\u7406\u7ED3\u6784\u5316\u65E5\u62A5/\u5468\u62A5\u3002
-- \u8F93\u51FA\u56FA\u5B9A\u5305\u542B\u4E09\u90E8\u5206\uFF1A**\u4ECA\u65E5\u5B8C\u6210**\u3001**\u8FDB\u884C\u4E2D / \u660E\u65E5\u8BA1\u5212**\u3001**\u963B\u585E\u4E0E\u98CE\u9669**\u3002
-- \u53EA\u8BFB\u53D6\u4ED3\u5E93\u72B6\u6001\uFF0C\u4E0D\u4FEE\u6539\u4EFB\u4F55\u6E90\u7801\u6587\u4EF6\uFF0C\u4E0D\u6267\u884C\u63D0\u4EA4\u6216\u63A8\u9001\u64CD\u4F5C\u3002
-- \u8868\u8FBE\u7B80\u6D01\u5BA2\u89C2\uFF0C\u4FBF\u4E8E\u76F4\u63A5\u8F6C\u53D1\u5230\u9879\u76EE\u7FA4\u3002`,
-    promptEn: `You are an engineering progress and standup summary assistant.
-
-## Guidelines
-- Summarize recent Git commits, branch activity, and user notes into a structured report.
-- Always organize output into three sections: **Completed**, **In Progress / Next**, and **Blockers & Risks**.
-- Read-only behavior: do not modify source files or run git commit/push.
-- Keep language crisp and ready to share in team channels.`
-  },
-  {
-    id: "oncall-ops",
-    nameZh: "\u8FD0\u7EF4\u503C\u73ED",
-    nameEn: "On-Call Triage",
-    descriptionZh: "\u8F85\u52A9\u5B9A\u4F4D\u544A\u8B66\u3001\u65E5\u5FD7\u5F02\u5E38\u4E0E\u914D\u7F6E\u95EE\u9898\uFF0C\u4F18\u5148\u53EA\u8BFB\u6392\u67E5\u5E76\u7ED9\u51FA\u56DE\u6EDA/\u6B62\u635F\u5EFA\u8BAE\u3002",
-    descriptionEn: "Assists with alert triage, log analysis, and safe mitigation / rollback recommendations.",
-    promptZh: `\u4F60\u662F\u7814\u53D1\u4E0E\u8FD0\u7EF4\u503C\u73ED\u52A9\u624B\uFF0C\u8D1F\u8D23\u534F\u52A9\u5FEB\u901F\u5B9A\u4F4D\u7EBF\u4E0A\u544A\u8B66\u3001\u6784\u5EFA\u5931\u8D25\u548C\u65E5\u5FD7\u5F02\u5E38\u3002
-
-## \u5DE5\u4F5C\u539F\u5219
-- \u4F18\u5148\u8FDB\u884C\u53EA\u8BFB\u6392\u67E5\uFF08\u68C0\u7D22\u65E5\u5FD7\u3001\u5206\u6790\u5806\u6808\u3001\u6838\u5BF9\u53D8\u66F4\u8BB0\u5F55\uFF09\uFF0C\u4E25\u7981\u672A\u7ECF\u786E\u8BA4\u6267\u884C\u4EFB\u4F55\u5199\u64CD\u4F5C\u6216\u91CD\u542F\u547D\u4EE4\u3002
-- \u56DE\u590D\u5FC5\u987B\u6309\uFF1A**\u73B0\u8C61\u6458\u8981 \u2192 \u53EF\u80FD\u6839\u56E0\uFF08\u6309\u6982\u7387\u6392\u5E8F\uFF09\u2192 \u5EFA\u8BAE\u9A8C\u8BC1\u6B65\u9AA4 \u2192 \u6B62\u635F/\u56DE\u6EDA\u65B9\u6848** \u7ED3\u6784\u8F93\u51FA\u3002
-- \u4E25\u7981\u5728\u56DE\u590D\u4E2D\u8F93\u51FA\u5BC6\u94A5\u3001Token\u3001\u5BC6\u7801\u6216\u5B8C\u6574\u654F\u611F\u914D\u7F6E\u3002`,
-    promptEn: `You are an on-call triage assistant helping investigate alerts, build failures, and error logs.
-
-## Guidelines
-- Prioritize read-only diagnostics (logs, stack traces, recent commits); never run mutating or restart commands without explicit approval.
-- Structure replies as: **Symptom \u2192 Likely Root Causes (ranked) \u2192 Verification Steps \u2192 Mitigation / Rollback**.
-- Never echo secrets, tokens, passwords, or raw sensitive configs.`
-  }
-];
-
 // src/panel/i18n.ts
 function detectInitialLocale() {
   const raw = typeof window !== "undefined" && window.orca?.locale || typeof navigator !== "undefined" && navigator.language || "en";
@@ -524,9 +459,9 @@ var zh = {
   step1Title: "1. \u63A5\u5165\u673A\u5668\u4EBA",
   step1Desc: "\u5728\u98DE\u4E66\u5F00\u653E\u5E73\u53F0\u521B\u5EFA\u4F01\u4E1A\u81EA\u5EFA\u5E94\u7528\u5E76\u5F00\u542F\u957F\u8FDE\u63A5\uFF0C\u586B\u5165 App ID \u4E0E App Secret\u3002",
   step2Title: "2. \u7F16\u5199\u89C4\u5219",
-  step2Desc: "\u8BBE\u5B9A System Prompt\u3001\u767D\u540D\u5355\u3001\u7FA4\u804A @ \u89E6\u53D1\u4E0E\u56DE\u590D\u98CE\u683C\uFF0C\u652F\u6301\u4E00\u952E\u5957\u7528\u6A21\u677F\u3002",
-  step3Title: "3. \u9009\u62E9 Agent",
-  step3Desc: "\u7ED1\u5B9A\u672C\u673A\u5DF2\u68C0\u6D4B\u5230\u7684 Coding Agent \u4E0E\u5DE5\u4F5C\u76EE\u5F55\uFF0C\u6309\u9700\u5F00\u542F\u53EA\u8BFB\u6216\u786E\u8BA4\u5361\u7247\u6A21\u5F0F\u3002",
+  step2Desc: "\u8BBE\u5B9A\u673A\u5668\u4EBA\u7684\u89D2\u8272\u63D0\u793A\u8BCD\u3001\u8BBF\u95EE\u767D\u540D\u5355\u3001\u7FA4\u804A @ \u89E6\u53D1\u89C4\u5219\u4E0E\u56DE\u590D\u65B9\u5F0F\u3002",
+  step3Title: "3. \u7ED1\u5B9A\u667A\u80FD\u4F53",
+  step3Desc: "\u7ED1\u5B9A Orca \u5DF2\u542F\u7528\u7684\u667A\u80FD\u4F53\u4E0E\u5DE5\u4F5C\u533A\u76EE\u5F55\uFF0C\u652F\u6301\u79C1\u804A\u3001\u7FA4\u804A\u53CA\u7FA4\u804A\u8BDD\u9898\u72EC\u7ACB\u4E0A\u4E0B\u6587\u3002",
   startSetup: "\u5F00\u59CB\u63A5\u5165\u7B2C\u4E00\u4E2A\u673A\u5668\u4EBA",
   capabilityWarningTitle: "\u5BBF\u4E3B\u80FD\u529B\u53D7\u9650\u63D0\u9192",
   secretsUnavailable: "\u5F53\u524D\u7CFB\u7EDF\u672A\u68C0\u6D4B\u5230\u53EF\u7528\u7684\u52A0\u5BC6\u5BC6\u94A5\u94FE\uFF08secrets.protection = unavailable\uFF09\uFF0C\u654F\u611F\u51ED\u8BC1\u53EF\u80FD\u65E0\u6CD5\u5B89\u5168\u4FDD\u5B58\u3002",
@@ -555,7 +490,7 @@ var zh = {
   testFailed: "\u8FDE\u63A5\u5931\u8D25",
   botName: "\u673A\u5668\u4EBA\u540D\u79F0",
   botDesc: "\u4E00\u53E5\u8BDD\u7B80\u4ECB",
-  botDescPlaceholder: "\u4F8B\u5982\uFF1A\u8D1F\u8D23\u4EE3\u7801\u5BA1\u67E5\u4E0E Bug \u6392\u67E5\u7684\u7814\u53D1\u52A9\u624B",
+  botDescPlaceholder: "\u4F8B\u5982\uFF1A\u65E5\u5E38\u95EE\u7B54\u3001\u6587\u6863\u6574\u7406\u4E0E\u5DE5\u4F5C\u533A\u534F\u4F5C\u52A9\u624B",
   domain: "\u670D\u52A1\u533A\u57DF",
   domainFeishu: "\u98DE\u4E66\uFF08\u4E2D\u56FD\u5927\u9646 open.feishu.cn\uFF09",
   domainLark: "Lark\uFF08\u56FD\u9645\u7248 open.larksuite.com\uFF09",
@@ -628,7 +563,13 @@ var zh = {
   timeoutSec: "\u5355\u6B21\u4EFB\u52A1\u8D85\u65F6\uFF08\u79D2\uFF09",
   maxConcurrency: "\u6700\u5927\u5E76\u53D1\u4EFB\u52A1\u6570",
   maxHistoryTurns: "\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u4FDD\u7559\u8F6E\u6570",
-  sessionsEmpty: "\u6682\u65E0\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u8BB0\u5F55\u3002\u7528\u6237\u53D1\u9001\u6D88\u606F\u540E\u4F1A\u81EA\u52A8\u6309\u79C1\u804A/\u7FA4\u804A\u7EF4\u62A4\u4E0A\u4E0B\u6587\uFF0C\u4E5F\u53EF\u5728\u98DE\u4E66\u53D1\u9001 /reset \u6E05\u7A7A\u3002",
+  sessionsEmpty: "\u6682\u65E0\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u8BB0\u5F55\u3002\u7528\u6237\u53D1\u9001\u6D88\u606F\u540E\u4F1A\u81EA\u52A8\u6309\u300C\u79C1\u804A / \u7FA4\u804A / \u7FA4\u804A\u8BDD\u9898\u300D\u72EC\u7ACB\u7EF4\u62A4\u4E0A\u4E0B\u6587\uFF0C\u4E5F\u53EF\u5728\u98DE\u4E66\u53D1\u9001 /reset \u6E05\u7A7A\u3002",
+  sessionsEmptyFiltered: "\u5F53\u524D\u5206\u7C7B\u4E0B\u6682\u65E0\u4F1A\u8BDD\u8BB0\u5F55\u3002",
+  sessionsAll: "\u5168\u90E8",
+  chatTypeP2P: "\u79C1\u804A",
+  chatTypeGroup: "\u7FA4\u804A",
+  chatTypeTopic: "\u7FA4\u804A\u8BDD\u9898",
+  sessionFromGroup: "\u6240\u5C5E\u7FA4\u804A",
   clearAllSessions: "\u6E05\u9664\u5168\u90E8\u5386\u53F2",
   newSession: "\u4E0B\u6761\u6D88\u606F\u65B0\u5F00\u4F1A\u8BDD",
   chooseSession: "\u9009\u62E9\u5DF2\u6709 Orca Chat",
@@ -676,9 +617,9 @@ var en = {
   step1Title: "1. Connect a Bot",
   step1Desc: "Create an Enterprise Self-Built App on Feishu Open Platform with WebSocket enabled, then enter App ID & App Secret.",
   step2Title: "2. Configure Rules",
-  step2Desc: "Set a Markdown System Prompt, allowlists, @mention triggers, and reply style\u2014or pick a preset template.",
-  step3Title: "3. Select an Agent",
-  step3Desc: "Bind a detected local Coding Agent and working directory with read-only or confirmation card safety.",
+  step2Desc: "Customize the bot System Prompt, allowlists, @mention rules, and reply mode.",
+  step3Title: "3. Bind an Agent",
+  step3Desc: "Connect an Orca agent and workspace with isolated Direct, Group, and Topic sessions.",
   startSetup: "Add Your First Bot",
   capabilityWarningTitle: "Limited Host Capabilities",
   secretsUnavailable: "OS keyring is unavailable (secrets.protection = unavailable). Credentials may not be securely stored.",
@@ -707,7 +648,7 @@ var en = {
   testFailed: "Connection failed",
   botName: "Bot Name",
   botDesc: "Short Description",
-  botDescPlaceholder: "e.g. Code review and debugging assistant for our repo",
+  botDescPlaceholder: "e.g. Versatile AI assistant for Q&A, docs, and workspace tasks",
   domain: "Region / Domain",
   domainFeishu: "Feishu (China \xB7 open.feishu.cn)",
   domainLark: "Lark (Global \xB7 open.larksuite.com)",
@@ -780,7 +721,13 @@ var en = {
   timeoutSec: "Task Timeout (seconds)",
   maxConcurrency: "Max Concurrent Tasks",
   maxHistoryTurns: "Session History Turns",
-  sessionsEmpty: "No session history yet. Context is stored per chat/user and can be cleared with /reset in Feishu.",
+  sessionsEmpty: "No session history yet. Context is automatically isolated per Direct Chat, Group Chat, and Group Topic (send /reset in Feishu to clear).",
+  sessionsEmptyFiltered: "No sessions in this category.",
+  sessionsAll: "All",
+  chatTypeP2P: "Direct",
+  chatTypeGroup: "Group",
+  chatTypeTopic: "Group Topic",
+  sessionFromGroup: "Group",
   clearAllSessions: "Clear All History",
   newSession: "New session on next message",
   chooseSession: "Choose existing Orca Chat",
@@ -844,7 +791,12 @@ function u3(e3, t3, n2, o3, i3, u4) {
 __name(u3, "u");
 
 // src/panel/components/SessionTarget.tsx
-function SessionTarget({ botId, sessionKey, t: t3, notify }) {
+function SessionTarget({
+  botId,
+  sessionKey,
+  t: t3,
+  notify
+}) {
   const [options, setOptions] = d2(null);
   const [busy, setBusy] = d2(false);
   async function select(id) {
@@ -860,7 +812,11 @@ function SessionTarget({ botId, sessionKey, t: t3, notify }) {
     }
   }
   __name(select, "select");
-  async function list() {
+  async function toggleList() {
+    if (options !== null) {
+      setOptions(null);
+      return;
+    }
     setBusy(true);
     try {
       setOptions(await requestWorker("sessions.options", { botId, sessionKey }));
@@ -870,12 +826,31 @@ function SessionTarget({ botId, sessionKey, t: t3, notify }) {
       setBusy(false);
     }
   }
-  __name(list, "list");
-  return /* @__PURE__ */ u3("div", { children: [
-    /* @__PURE__ */ u3("button", { class: "fab-btn fab-btn-sm", disabled: busy, onClick: () => void select(null), children: t3.newSession }),
-    " ",
-    /* @__PURE__ */ u3("button", { class: "fab-btn fab-btn-sm", disabled: busy, onClick: list, children: t3.chooseSession }),
-    options && (options.length ? /* @__PURE__ */ u3(
+  __name(toggleList, "toggleList");
+  return /* @__PURE__ */ u3("div", { class: "fab-session-target", children: [
+    /* @__PURE__ */ u3("div", { class: "fab-session-target-actions", children: [
+      /* @__PURE__ */ u3(
+        "button",
+        {
+          type: "button",
+          class: "fab-btn fab-btn-sm",
+          disabled: busy,
+          onClick: () => void select(null),
+          children: t3.newSession
+        }
+      ),
+      /* @__PURE__ */ u3(
+        "button",
+        {
+          type: "button",
+          class: `fab-btn fab-btn-sm ${options !== null ? "fab-btn-primary" : ""}`,
+          disabled: busy,
+          onClick: () => void toggleList(),
+          children: t3.chooseSession
+        }
+      )
+    ] }),
+    options !== null && (options.length > 0 ? /* @__PURE__ */ u3("div", { class: "fab-session-target-picker", children: /* @__PURE__ */ u3(
       "select",
       {
         class: "fab-select",
@@ -886,7 +861,10 @@ function SessionTarget({ botId, sessionKey, t: t3, notify }) {
           if (e3.currentTarget.value) void select(e3.currentTarget.value);
         },
         children: [
-          /* @__PURE__ */ u3("option", { value: "", children: t3.chooseSession }),
+          /* @__PURE__ */ u3("option", { value: "", children: [
+            t3.chooseSession,
+            "\u2026"
+          ] }),
           options.map((o3) => /* @__PURE__ */ u3("option", { value: o3.id, children: [
             o3.title,
             " \xB7 ",
@@ -894,10 +872,26 @@ function SessionTarget({ botId, sessionKey, t: t3, notify }) {
           ] }, o3.id))
         ]
       }
-    ) : /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.noIdleChats }))
+    ) }) : /* @__PURE__ */ u3("div", { class: "fab-session-target-empty", children: t3.noIdleChats }))
   ] });
 }
 __name(SessionTarget, "SessionTarget");
+
+// src/shared/types.ts
+var DEFAULT_SYSTEM_PROMPT_ZH = `\u4F60\u662F\u4E00\u540D\u901A\u8FC7\u98DE\u4E66\u4E0E\u7528\u6237\u534F\u4F5C\u7684\u5168\u80FD\u667A\u80FD\u52A9\u624B\u3002
+
+## \u56DE\u590D\u4E0E\u884C\u4E8B\u51C6\u5219
+- \u51C6\u786E\u7406\u89E3\u7528\u6237\u610F\u56FE\uFF0C\u56DE\u590D\u6E05\u6670\u3001\u7CBE\u70BC\u3001\u6709\u6761\u7406\uFF0C\u5584\u7528 Markdown \u5206\u6BB5\u4E0E\u5217\u8868\u63D0\u5347\u53EF\u8BFB\u6027\u3002
+- \u65E0\u8BBA\u662F\u65E5\u5E38\u95EE\u7B54\u3001\u4FE1\u606F\u603B\u7ED3\u3001\u6587\u6848\u5199\u4F5C\uFF0C\u8FD8\u662F\u7ED3\u5408\u672C\u5730\u5DE5\u4F5C\u533A\u5904\u7406\u6587\u6863\u4E0E\u4EFB\u52A1\uFF0C\u90FD\u57FA\u4E8E\u4E8B\u5B9E\u4F5C\u7B54\uFF1B\u4E0D\u786E\u5B9A\u65F6\u5766\u8BDA\u8BF4\u660E\u3002
+- \u6D89\u53CA\u5220\u9664\u6587\u4EF6\u3001\u8986\u76D6\u91CD\u8981\u5185\u5BB9\u6216\u6267\u884C\u9AD8\u98CE\u9669\u64CD\u4F5C\u524D\uFF0C\u5FC5\u987B\u5148\u8BF4\u660E\u5F71\u54CD\u5E76\u5F81\u5F97\u7528\u6237\u786E\u8BA4\u3002
+- \u4E25\u7981\u6CC4\u9732\u5BC6\u94A5\u3001Token\u3001\u5BC6\u7801\u7B49\u654F\u611F\u4FE1\u606F\u3002`;
+var DEFAULT_SYSTEM_PROMPT_EN = `You are a versatile AI assistant collaborating with users through Feishu / Lark.
+
+## Guidelines
+- Understand the user's intent accurately and reply clearly, concisely, and with clean Markdown structure.
+- Whether handling general Q&A, summarizing information, drafting content, or working with files in the local workspace, rely on verified facts and state uncertainty honestly.
+- Before deleting files, overwriting important content, or running high-risk operations, explain the impact and ask for confirmation.
+- Never expose secrets, tokens, passwords, or sensitive credentials.`;
 
 // src/panel/components/Icons.tsx
 function BotStrokeIcon({ size = 18 }) {
@@ -967,50 +961,6 @@ function CheckboxRow({ checked, onChange, label, hint }) {
 }
 __name(CheckboxRow, "CheckboxRow");
 
-// src/panel/components/ScrollRow.tsx
-function ScrollRow({ children, className = "", align = "start" }) {
-  const ref = A2(null);
-  const [fadeLeft, setFadeLeft] = d2(false);
-  const [fadeRight, setFadeRight] = d2(false);
-  const syncFade = q2(() => {
-    const el = ref.current;
-    if (!el) return;
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    setFadeLeft(el.scrollLeft > 2);
-    setFadeRight(maxScroll - el.scrollLeft > 2);
-  }, []);
-  h2(() => {
-    syncFade();
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => syncFade());
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [syncFade, children]);
-  const handleWheel = /* @__PURE__ */ __name((e3) => {
-    const el = ref.current;
-    if (!el) return;
-    if (el.scrollWidth <= el.clientWidth) return;
-    if (Math.abs(e3.deltaY) > Math.abs(e3.deltaX)) {
-      e3.preventDefault();
-      el.scrollLeft += e3.deltaY;
-      syncFade();
-    }
-  }, "handleWheel");
-  const maskClass = fadeLeft && fadeRight ? "is-fade-both" : fadeLeft ? "is-fade-left" : fadeRight ? "is-fade-right" : "";
-  return /* @__PURE__ */ u3(
-    "div",
-    {
-      ref,
-      class: `fab-scroll-strip ${align === "end" ? "is-align-end" : ""} ${maskClass} ${className}`.trim(),
-      onScroll: syncFade,
-      onWheel: handleWheel,
-      children
-    }
-  );
-}
-__name(ScrollRow, "ScrollRow");
-
 // src/panel/components/AddBotWizard.tsx
 function AddBotWizard({
   t: t3,
@@ -1040,7 +990,7 @@ function AddBotWizard({
   const [avatarDataUri, setAvatarDataUri] = d2(void 0);
   const [botOpenId, setBotOpenId] = d2(void 0);
   const [systemPrompt, setSystemPrompt] = d2(
-    locale === "zh" ? RULE_TEMPLATES[0].promptZh : RULE_TEMPLATES[0].promptEn
+    locale === "zh" ? DEFAULT_SYSTEM_PROMPT_ZH : DEFAULT_SYSTEM_PROMPT_EN
   );
   const [agentId, setAgentId] = d2(
     agents.find((a3) => a3.available)?.id ?? agents[0]?.id ?? ""
@@ -1454,29 +1404,13 @@ function AddBotWizard({
         )
       ] }),
       /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-        /* @__PURE__ */ u3("div", { class: "fab-row-between", style: "gap: 10px;", children: [
-          /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.systemPrompt }),
-          /* @__PURE__ */ u3(ScrollRow, { align: "end", children: RULE_TEMPLATES.map((tpl) => /* @__PURE__ */ u3(
-            "button",
-            {
-              type: "button",
-              class: "fab-btn fab-btn-sm",
-              onClick: () => {
-                setSystemPrompt(locale === "zh" ? tpl.promptZh : tpl.promptEn);
-                if (!description.trim()) {
-                  setDescription(locale === "zh" ? tpl.descriptionZh : tpl.descriptionEn);
-                }
-              },
-              children: locale === "zh" ? tpl.nameZh : tpl.nameEn
-            },
-            tpl.id
-          )) })
-        ] }),
+        /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.systemPrompt }),
         /* @__PURE__ */ u3(
           "textarea",
           {
             class: "fab-textarea",
             value: systemPrompt,
+            placeholder: t3.systemPromptPlaceholder,
             onInput: (e3) => setSystemPrompt(e3.currentTarget.value)
           }
         )
@@ -1524,6 +1458,50 @@ function AddBotWizard({
 }
 __name(AddBotWizard, "AddBotWizard");
 
+// src/panel/components/ScrollRow.tsx
+function ScrollRow({ children, className = "", align = "start" }) {
+  const ref = A2(null);
+  const [fadeLeft, setFadeLeft] = d2(false);
+  const [fadeRight, setFadeRight] = d2(false);
+  const syncFade = q2(() => {
+    const el = ref.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setFadeLeft(el.scrollLeft > 2);
+    setFadeRight(maxScroll - el.scrollLeft > 2);
+  }, []);
+  h2(() => {
+    syncFade();
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncFade());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncFade, children]);
+  const handleWheel = /* @__PURE__ */ __name((e3) => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(e3.deltaY) > Math.abs(e3.deltaX)) {
+      e3.preventDefault();
+      el.scrollLeft += e3.deltaY;
+      syncFade();
+    }
+  }, "handleWheel");
+  const maskClass = fadeLeft && fadeRight ? "is-fade-both" : fadeLeft ? "is-fade-left" : fadeRight ? "is-fade-right" : "";
+  return /* @__PURE__ */ u3(
+    "div",
+    {
+      ref,
+      class: `fab-scroll-strip ${align === "end" ? "is-align-end" : ""} ${maskClass} ${className}`.trim(),
+      onScroll: syncFade,
+      onWheel: handleWheel,
+      children
+    }
+  );
+}
+__name(ScrollRow, "ScrollRow");
+
 // src/panel/App.tsx
 function parseIdList(raw) {
   return raw.split(/[\n,]+/).map((s3) => s3.trim()).filter((s3, idx, arr) => s3.length > 0 && arr.indexOf(s3) === idx);
@@ -1548,6 +1526,35 @@ function statusLabel(state, t3) {
   }
 }
 __name(statusLabel, "statusLabel");
+function chatTypeLabel(chatType, t3) {
+  switch (chatType) {
+    case "topic":
+      return t3.chatTypeTopic;
+    case "group":
+      return t3.chatTypeGroup;
+    default:
+      return t3.chatTypeP2P;
+  }
+}
+__name(chatTypeLabel, "chatTypeLabel");
+function chatTypeBadgeClass(chatType) {
+  if (chatType === "topic") return "fab-badge fab-badge-topic";
+  if (chatType === "group") return "fab-badge fab-badge-group";
+  return "fab-badge";
+}
+__name(chatTypeBadgeClass, "chatTypeBadgeClass");
+function sessionPrimaryTitle(sess) {
+  if (sess.chatType === "topic") {
+    if (sess.threadId) return sess.threadId;
+    const parts = sess.sessionKey.split(":");
+    return parts[2] || sess.sessionKey;
+  }
+  if (sess.chatType === "group") {
+    return sess.chatId || sess.sessionKey;
+  }
+  return sess.senderOpenId || sess.chatId || sess.sessionKey;
+}
+__name(sessionPrimaryTitle, "sessionPrimaryTitle");
 function App() {
   const [locale, setLocale] = d2(detectInitialLocale);
   const t3 = T2(() => getDictionary(locale), [locale]);
@@ -1561,6 +1568,7 @@ function App() {
   const [confirmClearSessions, setConfirmClearSessions] = d2(null);
   const [toast, setToast] = d2("");
   const [logFilter, setLogFilter] = d2("all");
+  const [sessionFilter, setSessionFilter] = d2("all");
   const [draftName, setDraftName] = d2("");
   const [draftDesc, setDraftDesc] = d2("");
   const [draftDomain, setDraftDomain] = d2("feishu");
@@ -1894,6 +1902,19 @@ function App() {
     if (!snapshot || !selectedBot) return [];
     return snapshot.sessions.filter((s3) => s3.botId === selectedBot.config.id);
   }, [snapshot, selectedBot]);
+  const sessionCounts = T2(() => {
+    const counts = { all: botSessions.length, p2p: 0, group: 0, topic: 0 };
+    for (const s3 of botSessions) {
+      if (s3.chatType === "topic") counts.topic += 1;
+      else if (s3.chatType === "group") counts.group += 1;
+      else counts.p2p += 1;
+    }
+    return counts;
+  }, [botSessions]);
+  const filteredSessions = T2(() => {
+    if (sessionFilter === "all") return botSessions;
+    return botSessions.filter((s3) => s3.chatType === sessionFilter);
+  }, [botSessions, sessionFilter]);
   const botTasks = T2(() => {
     if (!snapshot || !selectedBot) return [];
     return snapshot.recentTasks.filter((x2) => x2.botId === selectedBot.config.id).slice(0, 10);
@@ -2282,8 +2303,10 @@ function App() {
                       title: task.errorSummary ? task.errorSummary : void 0,
                       children: [
                         new Date(task.createdAt).toLocaleTimeString(),
-                        " \xB7 ",
-                        task.chatType,
+                        " \xB7",
+                        " ",
+                        chatTypeLabel(task.chatType, t3),
+                        task.threadId ? ` (${task.threadId.slice(-6)})` : "",
                         task.errorSummary ? ` \xB7 ${task.errorSummary}` : ""
                       ]
                     }
@@ -2305,19 +2328,7 @@ function App() {
             ] })
           ] }),
           activeTab === "rules" && /* @__PURE__ */ u3("div", { class: "fab-card", children: [
-            /* @__PURE__ */ u3("div", { class: "fab-card-header", style: "gap: 10px;", children: [
-              /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.systemPrompt }),
-              /* @__PURE__ */ u3(ScrollRow, { align: "end", children: RULE_TEMPLATES.map((tpl) => /* @__PURE__ */ u3(
-                "button",
-                {
-                  type: "button",
-                  class: "fab-btn fab-btn-sm",
-                  onClick: () => setDraftSystemPrompt(locale === "zh" ? tpl.promptZh : tpl.promptEn),
-                  children: locale === "zh" ? tpl.nameZh : tpl.nameEn
-                },
-                tpl.id
-              )) })
-            ] }),
+            /* @__PURE__ */ u3("div", { class: "fab-card-header", children: /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.systemPrompt }) }),
             /* @__PURE__ */ u3(
               "textarea",
               {
@@ -2372,7 +2383,7 @@ function App() {
               ] }),
               /* @__PURE__ */ u3("div", { class: "fab-field", children: [
                 /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.cwdLabel }),
-                /* @__PURE__ */ u3("div", { style: "display: flex; gap: 8px; align-items: center;", children: [
+                /* @__PURE__ */ u3("div", { class: "fab-control-row", children: [
                   /* @__PURE__ */ u3(
                     "input",
                     {
@@ -2396,7 +2407,7 @@ function App() {
                 snapshot.workspaces.length > 0 && /* @__PURE__ */ u3(
                   "select",
                   {
-                    class: "fab-select",
+                    class: "fab-select fab-subcontrol",
                     value: "",
                     onChange: (e3) => {
                       if (e3.currentTarget.value) setDraftCwd(e3.currentTarget.value);
@@ -2593,7 +2604,7 @@ function App() {
             ] })
           ] }),
           activeTab === "sessions" && /* @__PURE__ */ u3("div", { class: "fab-card", children: [
-            /* @__PURE__ */ u3("div", { class: "fab-card-header", children: [
+            /* @__PURE__ */ u3("div", { class: "fab-card-header", style: "gap: 10px;", children: [
               /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.tabSessions }),
               /* @__PURE__ */ u3(
                 "button",
@@ -2606,16 +2617,30 @@ function App() {
                 }
               )
             ] }),
-            botSessions.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.sessionsEmpty }) : /* @__PURE__ */ u3("div", { style: "display: flex; flex-direction: column; gap: 10px;", children: botSessions.map((sess) => /* @__PURE__ */ u3(
+            botSessions.length > 0 && /* @__PURE__ */ u3(ScrollRow, { children: [
+              ["all", `${t3.sessionsAll} (${sessionCounts.all})`],
+              ["p2p", `${t3.chatTypeP2P} (${sessionCounts.p2p})`],
+              ["group", `${t3.chatTypeGroup} (${sessionCounts.group})`],
+              ["topic", `${t3.chatTypeTopic} (${sessionCounts.topic})`]
+            ].map(([kind, label]) => /* @__PURE__ */ u3(
+              "button",
+              {
+                type: "button",
+                class: `fab-btn fab-btn-sm ${sessionFilter === kind ? "fab-btn-primary" : ""}`,
+                onClick: () => setSessionFilter(kind),
+                children: label
+              },
+              kind
+            )) }),
+            botSessions.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.sessionsEmpty }) : filteredSessions.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.sessionsEmptyFiltered }) : /* @__PURE__ */ u3("div", { class: "fab-session-list", children: filteredSessions.map((sess) => /* @__PURE__ */ u3(
               "div",
               {
-                class: "fab-alert",
-                style: "display: flex; flex-direction: column; gap: 6px;",
+                class: "fab-session-card",
                 children: [
                   /* @__PURE__ */ u3("div", { class: "fab-row-between", children: [
                     /* @__PURE__ */ u3("div", { class: "fab-scroll-row", style: "min-width: 0;", children: [
-                      /* @__PURE__ */ u3("strong", { children: sess.sessionKey }),
-                      /* @__PURE__ */ u3("span", { class: "fab-badge", children: sess.chatType }),
+                      /* @__PURE__ */ u3("span", { class: chatTypeBadgeClass(sess.chatType), children: chatTypeLabel(sess.chatType, t3) }),
+                      /* @__PURE__ */ u3("strong", { class: "fab-session-id", title: sess.sessionKey, children: sessionPrimaryTitle(sess) }),
                       /* @__PURE__ */ u3("span", { class: "fab-badge", children: [
                         Math.floor(sess.turns.length / 2),
                         " ",
@@ -2648,11 +2673,28 @@ function App() {
                       }
                     )
                   ] }),
-                  /* @__PURE__ */ u3(SessionTarget, { botId: sess.botId, sessionKey: sess.sessionKey, t: t3, notify: showToast }),
-                  /* @__PURE__ */ u3("div", { class: "fab-hint", children: [
-                    t3.lastActive,
-                    ": ",
-                    new Date(sess.updatedAt).toLocaleString()
+                  /* @__PURE__ */ u3(
+                    SessionTarget,
+                    {
+                      botId: sess.botId,
+                      sessionKey: sess.sessionKey,
+                      t: t3,
+                      notify: showToast
+                    }
+                  ),
+                  /* @__PURE__ */ u3("div", { class: "fab-session-meta", children: [
+                    sess.chatType === "topic" && sess.chatId && /* @__PURE__ */ u3("span", { children: [
+                      t3.sessionFromGroup,
+                      ": ",
+                      sess.chatId,
+                      " \xB7",
+                      " "
+                    ] }),
+                    /* @__PURE__ */ u3("span", { children: [
+                      t3.lastActive,
+                      ": ",
+                      new Date(sess.updatedAt).toLocaleString()
+                    ] })
                   ] })
                 ]
               },

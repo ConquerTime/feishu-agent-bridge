@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import {
-  RULE_TEMPLATES,
+  DEFAULT_SYSTEM_PROMPT_EN,
+  DEFAULT_SYSTEM_PROMPT_ZH,
   type AgentInfo,
   type BotCreateInput,
   type FeishuDomain,
@@ -12,7 +13,6 @@ import type { Dictionary, Locale } from '../i18n'
 import { requestWorker } from '../rpc'
 import { CheckboxRow } from './CheckboxRow'
 import { BotStrokeIcon } from './Icons'
-import { ScrollRow } from './ScrollRow'
 
 interface AddBotWizardProps {
   t: Dictionary
@@ -59,7 +59,7 @@ export function AddBotWizard({
   const [botOpenId, setBotOpenId] = useState<string | undefined>(undefined)
 
   const [systemPrompt, setSystemPrompt] = useState(
-    locale === 'zh' ? RULE_TEMPLATES[0]!.promptZh : RULE_TEMPLATES[0]!.promptEn
+    locale === 'zh' ? DEFAULT_SYSTEM_PROMPT_ZH : DEFAULT_SYSTEM_PROMPT_EN
   )
   const [agentId, setAgentId] = useState(
     agents.find((a) => a.available)?.id ?? agents[0]?.id ?? ''
@@ -490,29 +490,11 @@ export function AddBotWizard({
             </div>
 
             <div class="fab-field">
-              <div class="fab-row-between" style="gap: 10px;">
-                <label class="fab-label-nowrap">{t.systemPrompt}</label>
-                <ScrollRow align="end">
-                  {RULE_TEMPLATES.map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      class="fab-btn fab-btn-sm"
-                      onClick={() => {
-                        setSystemPrompt(locale === 'zh' ? tpl.promptZh : tpl.promptEn)
-                        if (!description.trim()) {
-                          setDescription(locale === 'zh' ? tpl.descriptionZh : tpl.descriptionEn)
-                        }
-                      }}
-                    >
-                      {locale === 'zh' ? tpl.nameZh : tpl.nameEn}
-                    </button>
-                  ))}
-                </ScrollRow>
-              </div>
+              <label class="fab-label">{t.systemPrompt}</label>
               <textarea
                 class="fab-textarea"
                 value={systemPrompt}
+                placeholder={t.systemPromptPlaceholder}
                 onInput={(e) => setSystemPrompt(e.currentTarget.value)}
               />
             </div>

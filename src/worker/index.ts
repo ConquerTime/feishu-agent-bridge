@@ -298,7 +298,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const { bot, session } = panelSession(raw)
     const { id } = raw as { id?: unknown }
     if (id !== null && typeof id !== 'string') throw new Error('Invalid session id.')
-    await pipeline.selectSession(bot, session.sessionKey, session.chatId, session.chatType, id)
+    await pipeline.selectSession(
+      bot,
+      session.sessionKey,
+      session.chatId,
+      session.chatType,
+      id,
+      session.threadId
+    )
     return { ok: true as const }
   })
   orca.panels.handle('sessions.clear', async (raw) => {

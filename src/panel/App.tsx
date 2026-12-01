@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../shared/protocol'
-import {
-  RULE_TEMPLATES,
-  type BotConnectionState,
-  type BotCreateInput,
-  type BotUpdateInput,
-  type BotView,
-  type BridgeSnapshot,
-  type FeishuDomain,
-  type LogLevel,
-  type ReplyStyle,
-  type SafetyMode,
-  type TestConnectionResult
+import type {
+  BotConnectionState,
+  BotCreateInput,
+  BotUpdateInput,
+  BotView,
+  BridgeSnapshot,
+  FeishuChatType,
+  FeishuDomain,
+  LogLevel,
+  ReplyStyle,
+  SafetyMode,
+  SessionRecord,
+  TestConnectionResult
 } from '../shared/types'
 import { detectInitialLocale, getDictionary, type Locale } from './i18n'
 import { SessionTarget } from './components/SessionTarget'
@@ -49,6 +50,35 @@ function statusLabel(state: BotConnectionState, t: ReturnType<typeof getDictiona
   }
 }
 
+function chatTypeLabel(chatType: FeishuChatType, t: ReturnType<typeof getDictionary>): string {
+  switch (chatType) {
+    case 'topic':
+      return t.chatTypeTopic
+    case 'group':
+      return t.chatTypeGroup
+    default:
+      return t.chatTypeP2P
+  }
+}
+
+function chatTypeBadgeClass(chatType: FeishuChatType): string {
+  if (chatType === 'topic') return 'fab-badge fab-badge-topic'
+  if (chatType === 'group') return 'fab-badge fab-badge-group'
+  return 'fab-badge'
+}
+
+function sessionPrimaryTitle(sess: SessionRecord): string {
+  if (sess.chatType === 'topic') {
+    if (sess.threadId) return sess.threadId
+    const parts = sess.sessionKey.split(':')
+    return parts[2] || sess.sessionKey
+  }
+  if (sess.chatType === 'group') {
+    return sess.chatId || sess.sessionKey
+  }
+  return sess.senderOpenId || sess.chatId || sess.sessionKey
+}
+
 export function App() {
   const [locale, setLocale] = useState<Locale>(detectInitialLocale)
   const t = useMemo(() => getDictionary(locale), [locale])
@@ -66,6 +96,7 @@ export function App() {
   } | null>(null)
   const [toast, setToast] = useState('')
   const [logFilter, setLogFilter] = useState<'all' | LogLevel>('all')
+  const [sessionFilter, setSessionFilter] = useState<'all' | FeishuChatType>('all')
 
   // Editable draft for the currently selected bot
   const [draftName, setDraftName] = useState('')
@@ -451,6 +482,21 @@ export function App() {
     if (!snapshot || !selectedBot) return []
     return snapshot.sessions.filter((s) => s.botId === selectedBot.config.id)
   }, [snapshot, selectedBot])
+
+  const sessionCounts = useMemo(() => {
+    const counts = { all: botSessions.length, p2p: 0, group: 0, topic: 0 }
+    for (const s of botSessions) {
+      if (s.chatType === 'topic') counts.topic += 1
+      else if (s.chatType === 'group') counts.group += 1
+      else counts.p2p += 1
+    }
+    return counts
+  }, [botSessions])
+
+  const filteredSessions = useMemo(() => {
+    if (sessionFilter === 'all') return botSessions
+    return botSessions.filter((s) => s.chatType === sessionFilter)
+  }, [botSessions, sessionFilter])
 
   const botTasks = useMemo(() => {
     if (!snapshot || !selectedBot) return []
@@ -890,7 +936,9 @@ export function App() {
                                 class="fab-task-meta"
                                 title={task.errorSummary ? task.errorSummary : undefined}
                               >
-                                {new Date(task.createdAt).toLocaleTimeString()} · {task.chatType}
+                                {new Date(task.createdAt).toLocaleTimeString()} ·{' '}
+                                {chatTypeLabel(task.chatType, t)}
+                                {task.threadId ? ` (${task.threadId.slice(-6)})` : ''}
                                 {task.errorSummary ? ` · ${task.errorSummary}` : ''}
                               </div>
                             </div>
@@ -909,22 +957,8 @@ export function App() {
 
               {activeTab === 'rules' && (
                 <div class="fab-card">
-                  <div class="fab-card-header" style="gap: 10px;">
+                  <div class="fab-card-header">
                     <h3 class="fab-card-title">{t.systemPrompt}</h3>
-                    <ScrollRow align="end">
-                      {RULE_TEMPLATES.map((tpl) => (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          class="fab-btn fab-btn-sm"
-                          onClick={() =>
-                            setDraftSystemPrompt(locale === 'zh' ? tpl.promptZh : tpl.promptEn)
-                          }
-                        >
-                          {locale === 'zh' ? tpl.nameZh : tpl.nameEn}
-                        </button>
-                      ))}
-                    </ScrollRow>
                   </div>
                   <textarea
                     class="fab-textarea"
@@ -993,7 +1027,7 @@ export function App() {
 
                     <div class="fab-field">
                       <label class="fab-label">{t.cwdLabel}</label>
-                      <div style="display: flex; gap: 8px; align-items: center;">
+                      <div class="fab-control-row">
                         <input
                           class="fab-input"
                           style="flex: 1; min-width: 0;"
@@ -1013,7 +1047,7 @@ export function App() {
                       </div>
                       {snapshot.workspaces.length > 0 && (
                         <select
-                          class="fab-select"
+                          class="fab-select fab-subcontrol"
                           value=""
                           onChange={(e) => {
                             if (e.currentTarget.value) setDraftCwd(e.currentTarget.value)
@@ -1188,7 +1222,7 @@ export function App() {
 
               {activeTab === 'sessions' && (
                 <div class="fab-card">
-                  <div class="fab-card-header">
+                  <div class="fab-card-header" style="gap: 10px;">
                     <h3 class="fab-card-title">{t.tabSessions}</h3>
                     <button
                       type="button"
@@ -1200,20 +1234,47 @@ export function App() {
                     </button>
                   </div>
 
+                  {botSessions.length > 0 && (
+                    <ScrollRow>
+                      {(
+                        [
+                          ['all', `${t.sessionsAll} (${sessionCounts.all})`],
+                          ['p2p', `${t.chatTypeP2P} (${sessionCounts.p2p})`],
+                          ['group', `${t.chatTypeGroup} (${sessionCounts.group})`],
+                          ['topic', `${t.chatTypeTopic} (${sessionCounts.topic})`]
+                        ] as const
+                      ).map(([kind, label]) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          class={`fab-btn fab-btn-sm ${sessionFilter === kind ? 'fab-btn-primary' : ''}`}
+                          onClick={() => setSessionFilter(kind)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </ScrollRow>
+                  )}
+
                   {botSessions.length === 0 ? (
                     <div class="fab-hint">{t.sessionsEmpty}</div>
+                  ) : filteredSessions.length === 0 ? (
+                    <div class="fab-hint">{t.sessionsEmptyFiltered}</div>
                   ) : (
-                    <div style="display: flex; flex-direction: column; gap: 10px;">
-                      {botSessions.map((sess) => (
+                    <div class="fab-session-list">
+                      {filteredSessions.map((sess) => (
                         <div
                           key={`${sess.botId}:${sess.sessionKey}`}
-                          class="fab-alert"
-                          style="display: flex; flex-direction: column; gap: 6px;"
+                          class="fab-session-card"
                         >
                           <div class="fab-row-between">
                             <div class="fab-scroll-row" style="min-width: 0;">
-                              <strong>{sess.sessionKey}</strong>
-                              <span class="fab-badge">{sess.chatType}</span>
+                              <span class={chatTypeBadgeClass(sess.chatType)}>
+                                {chatTypeLabel(sess.chatType, t)}
+                              </span>
+                              <strong class="fab-session-id" title={sess.sessionKey}>
+                                {sessionPrimaryTitle(sess)}
+                              </strong>
                               <span class="fab-badge">
                                 {Math.floor(sess.turns.length / 2)} {t.turnsCount}
                               </span>
@@ -1246,9 +1307,21 @@ export function App() {
                               {t.clearSession}
                             </button>
                           </div>
-                          <SessionTarget botId={sess.botId} sessionKey={sess.sessionKey} t={t} notify={showToast} />
-                          <div class="fab-hint">
-                            {t.lastActive}: {new Date(sess.updatedAt).toLocaleString()}
+                          <SessionTarget
+                            botId={sess.botId}
+                            sessionKey={sess.sessionKey}
+                            t={t}
+                            notify={showToast}
+                          />
+                          <div class="fab-session-meta">
+                            {sess.chatType === 'topic' && sess.chatId && (
+                              <span>
+                                {t.sessionFromGroup}: {sess.chatId} ·{' '}
+                              </span>
+                            )}
+                            <span>
+                              {t.lastActive}: {new Date(sess.updatedAt).toLocaleString()}
+                            </span>
                           </div>
                         </div>
                       ))}

@@ -495,8 +495,28 @@ body,
 .fab-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
+}
+
+.fab-control-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+/* Extra breathing room when stacking a secondary picker/select below another control */
+.fab-subcontrol,
+.fab-field > .fab-input + .fab-select,
+.fab-field > .fab-select + .fab-select,
+.fab-field > .fab-control-row + .fab-select {
+  margin-top: 4px;
+}
+
+.fab-field > .fab-hint,
+.fab-field > .fab-error-text {
+  margin-top: 2px;
 }
 
 .fab-field-row {
@@ -825,10 +845,80 @@ body,
   border-color: var(--orca-primary);
 }
 
+.fab-badge-group {
+  background: color-mix(in srgb, var(--orca-accent) 65%, var(--orca-background));
+  color: var(--orca-accent-foreground);
+  border-color: var(--orca-border);
+}
+
+.fab-badge-topic {
+  background: color-mix(in srgb, var(--orca-ring) 16%, var(--orca-background));
+  color: var(--orca-foreground);
+  border-color: color-mix(in srgb, var(--orca-ring) 48%, var(--orca-border));
+}
+
 .fab-badge-danger {
   background: var(--fab-danger-soft);
   color: var(--orca-destructive);
   border-color: var(--fab-danger-border);
+}
+
+/* Session Cards & SessionTarget Picker */
+.fab-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fab-session-card {
+  padding: 12px 14px;
+  border-radius: var(--fab-radius);
+  border: 1px solid var(--orca-border);
+  background: var(--fab-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.fab-session-id {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--orca-foreground);
+}
+
+.fab-session-meta {
+  font-size: 11.5px;
+  color: var(--orca-muted-foreground);
+  line-height: 1.45;
+}
+
+.fab-session-target {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fab-session-target-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fab-session-target-picker {
+  padding-top: 2px;
+}
+
+.fab-session-target-empty {
+  padding: 8px 10px;
+  border-radius: var(--fab-radius-sm);
+  border: 1px dashed var(--orca-border);
+  background: var(--orca-background);
+  font-size: 11.5px;
+  color: var(--orca-muted-foreground);
+  line-height: 1.45;
 }
 
 /* Onboarding Empty State */

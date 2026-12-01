@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type * as Lark from '@larksuiteoapi/node-sdk'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { BotConfig, TaskHistoryItem } from '../shared/types'
+import type { BotConfig, FeishuChatType, TaskHistoryItem } from '../shared/types'
 import { listSelectableChats } from './agents/orcaSessionRunner'
 import type { AgentRegistry } from './agents/adapters'
 import type { CardActionPayload, CardActionResponse, FeishuBotManager } from './feishu/botManager'
@@ -23,7 +23,8 @@ interface PendingConfirmation {
   token: string
   botId: string
   chatId: string
-  chatType: 'p2p' | 'group'
+  chatType: FeishuChatType
+  threadId?: string
   replyToMessageId: string
   senderOpenId: string
   sessionKey: string
@@ -131,8 +132,9 @@ export class MessagePipeline {
       // No open panel
     }
 
-    const sessionKey = makeSessionKey(msg.chatType, msg.chatId, msg.senderOpenId)
+    const sessionKey = makeSessionKey(msg.chatType, msg.chatId, msg.senderOpenId, msg.threadId)
     const text = msg.cleanText.trim()
+    const replyInThread = msg.chatType === 'topic'
 
     // Log metadata only — never log full user message content
     this.logs.info(
@@ -145,6 +147,7 @@ export class MessagePipeline {
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
+        replyInThread,
         text: 'Please send a text or rich-text message.'
       })
       return
@@ -164,6 +167,7 @@ export class MessagePipeline {
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
+        replyInThread,
         text: `Configured agent "${agentId}" is not available. Please check plugin settings.`
       })
       return
@@ -174,6 +178,7 @@ export class MessagePipeline {
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
+        replyInThread,
         text: `Bot is currently busy (${runtime.activeTasks}/${bot.maxConcurrency} tasks running). Please try again shortly.`
       })
       return
@@ -186,7 +191,12 @@ export class MessagePipeline {
     }
 
     if (this.isChatBusy(bot.id, sessionKey)) {
-      await sendTextReply(client, { chatId: msg.chatId, replyToMessageId: msg.messageId, text: 'This chat already has a pending or running task.' })
+      await sendTextReply(client, {
+        chatId: msg.chatId,
+        replyToMessageId: msg.messageId,
+        replyInThread,
+        text: 'This chat already has a pending or running task.'
+      })
       return
     }
     if (bot.safetyMode === 'confirm') {
@@ -209,6 +219,7 @@ export class MessagePipeline {
       client,
       chatId: msg.chatId,
       chatType: msg.chatType,
+      threadId: msg.threadId,
       replyToMessageId: msg.messageId,
       senderOpenId: msg.senderOpenId,
       sessionKey,
@@ -234,7 +245,14 @@ export class MessagePipeline {
     return chats.filter(c => !this.sessions.isBoundElsewhere(c.id, bot.id, sessionKey))
   }
 
-  async selectSession(bot: BotConfig, sessionKey: string, chatId: string, chatType: 'group' | 'p2p', id: string | null) {
+  async selectSession(
+    bot: BotConfig,
+    sessionKey: string,
+    chatId: string,
+    chatType: FeishuChatType,
+    id: string | null,
+    threadId?: string
+  ) {
     if (id !== null && !(await this.sessionOptions(bot, sessionKey)).some(c => c.id === id)) {
       throw new Error('Select an idle Orca Chat in this workspace for the configured agent.')
     }
@@ -243,8 +261,16 @@ export class MessagePipeline {
       await this.sessions.clearOrcaBinding(bot.id, sessionKey)
     } else {
       if (this.sessions.isBoundElsewhere(id, bot.id, sessionKey)) throw new Error('Session already in use by another chat.')
-      await this.sessions.bindOrcaSession({ botId: bot.id, sessionKey, chatId, chatType,
-        orcaSessionId: id, orcaHandle: `orca_session_id:${id}`, orcaSurface: 'chat' })
+      await this.sessions.bindOrcaSession({
+        botId: bot.id,
+        sessionKey,
+        chatId,
+        chatType,
+        threadId,
+        orcaSessionId: id,
+        orcaHandle: `orca_session_id:${id}`,
+        orcaSurface: 'chat'
+      })
     }
     this.orca.panels.post('bridge.sessionsUpdated', { botId: bot.id, sessions: jsonClean(this.sessions.listByBot(bot.id)) })
   }
@@ -256,6 +282,15 @@ export class MessagePipeline {
     sessionKey: string,
     cmd: NonNullable<ReturnType<typeof parseBuiltinCommand>>
   ): Promise<void> {
+    const replyInThread = msg.chatType === 'topic'
+    const reply = (text: string) =>
+      sendTextReply(client, {
+        chatId: msg.chatId,
+        replyToMessageId: msg.messageId,
+        replyInThread,
+        text
+      })
+
     if (cmd.kind === 'help') {
       const helpText = [
         `${bot.name} — Available Commands:`,
@@ -267,28 +302,23 @@ export class MessagePipeline {
         '/agent <name> — Switch active agent for this chat (admins only)',
         '/model <name|default> — Override model for this chat (admins only)'
       ].join('\n')
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: helpText
-      })
+      await reply(helpText)
       return
     }
 
-    const reply = (text: string) => sendTextReply(client, { chatId: msg.chatId, replyToMessageId: msg.messageId, text })
     if (cmd.kind === 'session') {
       try {
         if (cmd.selection === 'new') {
-          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, null)
+          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, null, msg.threadId)
           await reply('下一条消息将在 Orca 新开会话，原会话不会删除。')
         } else if (!isBotAdmin(bot, msg.senderOpenId) || msg.chatType !== 'p2p') {
-          await reply('仅管理员私聊可列出或选择已有 Orca 会话。群聊请在本机插件面板选择。')
+          await reply('仅管理员私聊可列出或选择已有 Orca 会话。群聊或群话题请在本机插件面板选择。')
         } else if (!cmd.selection || cmd.selection === 'list') {
           const options = await this.sessionOptions(bot, sessionKey)
           await reply(['使用 /session new 新开，或 /session <完整 ID> 续聊。',
             ...options.map(o => `${o.title} · ${o.id}`), ...(options.length ? [] : ['当前没有可选的空闲 Chat。'])].join('\n'))
         } else {
-          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, cmd.selection)
+          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, cmd.selection, msg.threadId)
           await reply(`下一条消息将续聊 Orca 会话 ${cmd.selection}。`)
         }
       } catch (err) { await reply(err instanceof Error ? err.message : String(err)) }
@@ -304,11 +334,7 @@ export class MessagePipeline {
         botId: bot.id,
         sessions: jsonClean(this.sessions.listByBot(bot.id))
       })
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: 'Conversation context has been cleared.'
-      })
+      await reply('Conversation context has been cleared.')
       return
     }
 
@@ -320,6 +346,7 @@ export class MessagePipeline {
       const st = this.botStore.getStats(bot.id)
       const statusText = [
         `Bot: ${bot.name} (${rt.state})`,
+        `Chat kind: ${msg.chatType}${msg.threadId ? ` (${msg.threadId})` : ''}`,
         `Agent: ${activeAgent}`,
         `Model: ${activeModel}`,
         `Safety mode: ${bot.safetyMode}`,
@@ -328,21 +355,13 @@ export class MessagePipeline {
         `Session turns: ${Math.floor((rec?.turns.length ?? 0) / 2)}/${bot.maxHistoryTurns}`,
         `Today messages: ${st.todayMessages}`
       ].join('\n')
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: statusText
-      })
+      await reply(statusText)
       return
     }
 
     if (cmd.kind === 'agent') {
       if (!isBotAdmin(bot, msg.senderOpenId)) {
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: 'Permission denied: only configured bot admins can switch agents.'
-        })
+        await reply('Permission denied: only configured bot admins can switch agents.')
         return
       }
       const list = this.agents.listCached()
@@ -350,20 +369,12 @@ export class MessagePipeline {
         const available = list
           .map((a) => `- ${a.id} (${a.available ? 'available' : 'unavailable'})`)
           .join('\n')
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: `Usage: /agent <name>\nDetected agents:\n${available}`
-        })
+        await reply(`Usage: /agent <name>\nDetected agents:\n${available}`)
         return
       }
       const found = list.find((a) => a.id === cmd.targetAgent && a.available)
       if (!found) {
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: `Agent "${cmd.targetAgent}" is not available on this host.`
-        })
+        await reply(`Agent "${cmd.targetAgent}" is not available on this host.`)
         return
       }
       await this.sessions.setAgentOverride(
@@ -371,37 +382,26 @@ export class MessagePipeline {
         sessionKey,
         msg.chatId,
         msg.chatType,
-        found.id
+        found.id,
+        msg.threadId
       )
       this.orca.panels.post('bridge.sessionsUpdated', {
         botId: bot.id,
         sessions: jsonClean(this.sessions.listByBot(bot.id))
       })
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: `Switched session agent to "${found.displayName}" (${found.id}).`
-      })
+      await reply(`Switched session agent to "${found.displayName}" (${found.id}).`)
       return
     }
 
     if (cmd.kind === 'model') {
       if (!isBotAdmin(bot, msg.senderOpenId)) {
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: 'Permission denied: only configured bot admins can switch models.'
-        })
+        await reply('Permission denied: only configured bot admins can switch models.')
         return
       }
       if (!cmd.targetModel) {
         const rec = this.sessions.get(bot.id, sessionKey)
         const cur = rec?.modelOverride || bot.model.trim() || '(CLI default)'
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: `Current model: ${cur}\nUsage: /model <model-id> or /model default`
-        })
+        await reply(`Current model: ${cur}\nUsage: /model <model-id> or /model default`)
         return
       }
       const nextModel =
@@ -411,19 +411,18 @@ export class MessagePipeline {
         sessionKey,
         msg.chatId,
         msg.chatType,
-        nextModel
+        nextModel,
+        msg.threadId
       )
       this.orca.panels.post('bridge.sessionsUpdated', {
         botId: bot.id,
         sessions: jsonClean(this.sessions.listByBot(bot.id))
       })
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: nextModel
+      await reply(
+        nextModel
           ? `Switched session model to "${nextModel}".`
           : `Reset session model to bot default (${bot.model.trim() || 'CLI default'}).`
-      })
+      )
     }
   }
 
@@ -449,6 +448,7 @@ export class MessagePipeline {
       botId: params.bot.id,
       chatId: params.msg.chatId,
       chatType: params.msg.chatType,
+      threadId: params.msg.threadId,
       replyToMessageId: params.msg.messageId,
       senderOpenId: params.msg.senderOpenId,
       sessionKey: params.sessionKey,
@@ -466,6 +466,7 @@ export class MessagePipeline {
       botId: params.bot.id,
       sessionKey: params.sessionKey,
       chatType: params.msg.chatType,
+      threadId: params.msg.threadId,
       agentId: params.agentId,
       status: 'pending_confirm',
       durationMs: 0,
@@ -485,6 +486,7 @@ export class MessagePipeline {
     await sendCardReply(params.client, {
       chatId: params.msg.chatId,
       replyToMessageId: params.msg.messageId,
+      replyInThread: params.msg.chatType === 'topic',
       cardJson
     })
   }
@@ -522,6 +524,7 @@ export class MessagePipeline {
         botId: bot.id,
         sessionKey: pending.sessionKey,
         chatType: pending.chatType,
+        threadId: pending.threadId,
         agentId: pending.agentId,
         status: 'cancelled',
         durationMs: Date.now() - pending.createdAt,
@@ -552,6 +555,7 @@ export class MessagePipeline {
       client,
       chatId: pending.chatId,
       chatType: pending.chatType,
+      threadId: pending.threadId,
       replyToMessageId: pending.replyToMessageId,
       senderOpenId: pending.senderOpenId,
       sessionKey: pending.sessionKey,
@@ -595,7 +599,8 @@ export class MessagePipeline {
     bot: BotConfig
     client: Lark.Client
     chatId: string
-    chatType: 'p2p' | 'group'
+    chatType: FeishuChatType
+    threadId?: string
     replyToMessageId: string
     senderOpenId: string
     sessionKey: string
@@ -608,10 +613,15 @@ export class MessagePipeline {
     const adapter = this.agents.getAdapter(params.agentId)
     if (!adapter) return
 
+    const replyInThread = params.chatType === 'topic'
     const chatKey = `${params.bot.id}::${params.sessionKey}`
     if (this.runningChats.has(chatKey)) {
-      await sendTextReply(params.client, { chatId: params.chatId, replyToMessageId: params.replyToMessageId,
-        text: 'This chat already has a running task. Please wait for its reply.' })
+      await sendTextReply(params.client, {
+        chatId: params.chatId,
+        replyToMessageId: params.replyToMessageId,
+        replyInThread,
+        text: 'This chat already has a running task. Please wait for its reply.'
+      })
       return
     }
     this.runningChats.add(chatKey)
@@ -627,6 +637,7 @@ export class MessagePipeline {
       botId: params.bot.id,
       sessionKey: params.sessionKey,
       chatType: params.chatType,
+      threadId: params.threadId,
       agentId: params.agentId,
       status: 'running',
       durationMs: 0,
@@ -676,9 +687,10 @@ export class MessagePipeline {
         streamMessageId = await sendCardReply(params.client, {
           chatId: params.chatId,
           replyToMessageId: params.replyToMessageId,
+          replyInThread,
           cardJson: buildReplyCard({
             title: `${params.bot.name} · Thinking…`,
-            body: 'Running coding agent…',
+            body: 'Running agent…',
             status: 'streaming',
             footer: `${adapter.displayName} · ${params.bot.safetyMode}`
           })
@@ -720,6 +732,8 @@ export class MessagePipeline {
           signal: controller.signal,
           orcaContext: {
             botName: params.bot.name,
+            chatType: params.chatType,
+            threadId: params.threadId,
             existingBinding,
             onBinding: async (binding) => {
               if (this.sessions.isBoundElsewhere(binding.orcaSessionId, params.bot.id, params.sessionKey)) {
@@ -730,6 +744,7 @@ export class MessagePipeline {
                 sessionKey: params.sessionKey,
                 chatId: params.chatId,
                 chatType: params.chatType,
+                threadId: params.threadId,
                 senderOpenId: params.senderOpenId,
                 orcaSessionId: binding.orcaSessionId,
                 orcaHandle: binding.orcaHandle,
@@ -770,6 +785,7 @@ export class MessagePipeline {
         await sendCardReply(params.client, {
           chatId: params.chatId,
           replyToMessageId: params.replyToMessageId,
+          replyInThread,
           cardJson: buildReplyCard({
             title: result.ok ? params.bot.name : `${params.bot.name} · Error`,
             body: finalBody,
@@ -785,6 +801,7 @@ export class MessagePipeline {
           sessionKey: params.sessionKey,
           chatId: params.chatId,
           chatType: params.chatType,
+          threadId: params.threadId,
           senderOpenId: params.senderOpenId,
           userText: params.prompt,
           assistantText: finalBody,
@@ -811,6 +828,7 @@ export class MessagePipeline {
         botId: params.bot.id,
         sessionKey: params.sessionKey,
         chatType: params.chatType,
+        threadId: params.threadId,
         agentId: params.agentId,
         status: result.ok ? 'success' : 'error',
         durationMs,
@@ -841,7 +859,7 @@ export class MessagePipeline {
       await this.botStore.recordTaskCompleted(params.bot.id, false, durationMs)
       await notifyUser(this.orca, `Feishu Bot "${params.bot.name}" — Error`, errMsg)
 
-      const fallbackMsg = 'Sorry, an internal error occurred while running the coding agent.'
+      const fallbackMsg = 'Sorry, an internal error occurred while running the agent.'
       try {
         if (streamMessageId) {
           await patchCardMessage(
@@ -858,6 +876,7 @@ export class MessagePipeline {
           await sendTextReply(params.client, {
             chatId: params.chatId,
             replyToMessageId: params.replyToMessageId,
+            replyInThread,
             text: fallbackMsg
           })
         }
@@ -870,6 +889,7 @@ export class MessagePipeline {
         botId: params.bot.id,
         sessionKey: params.sessionKey,
         chatType: params.chatType,
+        threadId: params.threadId,
         agentId: params.agentId,
         status: 'error',
         durationMs,

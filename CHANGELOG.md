@@ -2,6 +2,17 @@
 
 All notable changes to **Feishu Agent Bridge** will be documented in this file.
 
+## [0.2.0] - 2026-12-01
+
+### Added
+- Independent Feishu conversation isolation across **Direct Chat (`p2p`)**, **Group Chat (`group`)**, and **Group Topic (`topic` / `thread_id`)** with automatic `reply_in_thread` replies, category filter tabs, and labeled Orca session tabs.
+
+### Changed
+- Replaced developer-specific role preset buttons with a versatile general-purpose default System Prompt.
+- Injected bot System Prompt only on initial Orca session creation instead of repeating it on follow-up turns.
+- Added explicit one-way Feishu relay framing on follow-up turns so Orca Chat agents reply directly in chat without calling `orca orchestration reply` on closed relay terminals.
+- Refined UI spacing for the existing-session picker (`SessionTarget`), stacked workspace controls, and session cards.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

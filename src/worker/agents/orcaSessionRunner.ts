@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { deliverChatMail } from './orcaChatRelay'
-import type { SafetyMode } from '../../shared/types'
+import type { FeishuChatType, SafetyMode } from '../../shared/types'
 import { findBinary, spawnCli } from './cliRunner'
 import type { AgentRunResult } from './types'
 
@@ -286,9 +286,29 @@ export async function listSelectableChats(cwd: string, agentId: string) {
     a.worktreeId === wt.id && a.orcaSessionId).map(a => ({ id: a.orcaSessionId!, title: a.title || agentId }))
 }
 
+function formatOrcaTabTitle(
+  botName: string,
+  chatType?: FeishuChatType,
+  threadId?: string
+): string {
+  if (chatType === 'topic') {
+    const shortTopic = threadId ? threadId.replace(/^omt_/, '').slice(-6) : ''
+    return shortTopic ? `飞书 · ${botName} · 话题#${shortTopic}` : `飞书 · ${botName} · 话题`
+  }
+  if (chatType === 'group') {
+    return `飞书 · ${botName} · 群聊`
+  }
+  if (chatType === 'p2p') {
+    return `飞书 · ${botName} · 私聊`
+  }
+  return `飞书 · ${botName}`
+}
+
 export async function runViaOrcaWorkspaceSession(params: {
   agentId: string
   botName: string
+  chatType?: FeishuChatType
+  threadId?: string
   cwd?: string
   userPrompt: string
   systemPrompt?: string
@@ -397,7 +417,7 @@ export async function runViaOrcaWorkspaceSession(params: {
       }
     }
 
-    const tabTitle = `飞书 · ${params.botName}`
+    const tabTitle = formatOrcaTabTitle(params.botName, params.chatType, params.threadId)
     if (extracted.surface === 'chat') {
       void runOrcaJson(
         orcaBin,
@@ -431,12 +451,16 @@ export async function runViaOrcaWorkspaceSession(params: {
     }
     await params.onBinding(activeBinding)
   } else {
-    // Follow-up turn into the existing Orca session!
-    const followUpBody = `${readOnlyPrefix}${params.userPrompt}`
+    // Follow-up turn into the existing Orca session:
+    // 1. Do NOT re-inject systemPrompt (already sent on session creation / context).
+    // 2. Tell the agent explicitly that this mail came via an ephemeral Feishu relay terminal
+    //    so it answers directly in chat instead of calling `orca orchestration reply`.
+    const relayNote =
+      '[Feishu Bridge Note: Relayed user message from Feishu/Lark (the sender terminal has already closed). Reply directly in this chat conversation ONLY — do NOT run `orca orchestration reply`.]'
+    const body = `${readOnlyPrefix}${params.userPrompt}\n\n${relayNote}`
     // Send only agent mail: raw PTY input could reach a shell if the agent exits.
     const subject = `Feishu ${randomUUID()}`
     if (activeBinding.orcaSurface === 'chat') mailSubject = subject
-    const body = [params.systemPrompt?.trim(), followUpBody].filter(Boolean).join('\n\n')
     try {
       await deliverChatMail(orcaBin, wt.selector, activeBinding.orcaSessionId, subject,
         body, params.signal, (args, signal) => runOrcaJson(orcaBin, args, signal))

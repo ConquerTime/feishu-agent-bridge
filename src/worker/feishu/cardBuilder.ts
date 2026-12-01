@@ -134,14 +134,18 @@ async function withFeishuRetry<T>(fn: () => Promise<T>, maxAttempts = 4): Promis
 
 export async function sendTextReply(
   client: Lark.Client,
-  params: { chatId: string; replyToMessageId?: string; text: string }
+  params: { chatId: string; replyToMessageId?: string; replyInThread?: boolean; text: string }
 ): Promise<string | undefined> {
   const content = JSON.stringify({ text: params.text })
   if (params.replyToMessageId) {
     const res = await withFeishuRetry(() =>
       client.im.v1.message.reply({
         path: { message_id: params.replyToMessageId! },
-        data: { msg_type: 'text', content }
+        data: {
+          msg_type: 'text',
+          content,
+          ...(params.replyInThread ? { reply_in_thread: true } : {})
+        }
       })
     )
     return res?.data?.message_id
@@ -157,13 +161,17 @@ export async function sendTextReply(
 
 export async function sendCardReply(
   client: Lark.Client,
-  params: { chatId: string; replyToMessageId?: string; cardJson: string }
+  params: { chatId: string; replyToMessageId?: string; replyInThread?: boolean; cardJson: string }
 ): Promise<string | undefined> {
   if (params.replyToMessageId) {
     const res = await withFeishuRetry(() =>
       client.im.v1.message.reply({
         path: { message_id: params.replyToMessageId! },
-        data: { msg_type: 'interactive', content: params.cardJson }
+        data: {
+          msg_type: 'interactive',
+          content: params.cardJson,
+          ...(params.replyInThread ? { reply_in_thread: true } : {})
+        }
       })
     )
     return res?.data?.message_id

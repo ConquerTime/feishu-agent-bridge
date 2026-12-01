@@ -1,5 +1,5 @@
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { SessionRecord, SessionTurn } from '../../shared/types'
+import type { FeishuChatType, SessionRecord, SessionTurn } from '../../shared/types'
 import { callHostWithRetry } from '../store/hostCall.ts'
 
 const SESSIONS_STORAGE_KEY = 'fab:sessions:v1'
@@ -7,11 +7,18 @@ const MAX_TOTAL_SESSIONS = 100
 const MAX_TURN_CHARS = 4000
 
 export function makeSessionKey(
-  chatType: 'p2p' | 'group',
+  chatType: FeishuChatType,
   chatId: string,
-  senderOpenId: string
+  senderOpenId: string,
+  threadId?: string
 ): string {
-  return chatType === 'group' ? `group:${chatId}` : `p2p:${senderOpenId || chatId}`
+  if (chatType === 'p2p') {
+    return `p2p:${senderOpenId || chatId}`
+  }
+  if (chatType === 'topic' || threadId) {
+    return `topic:${chatId}:${threadId || chatId}`
+  }
+  return `group:${chatId}`
 }
 
 export class SessionStore {
@@ -80,7 +87,8 @@ export class SessionStore {
     botId: string
     sessionKey: string
     chatId: string
-    chatType: 'p2p' | 'group'
+    chatType: FeishuChatType
+    threadId?: string
     senderOpenId?: string
     userText: string
     assistantText: string
@@ -103,7 +111,8 @@ export class SessionStore {
       botId: params.botId,
       chatId: params.chatId,
       chatType: params.chatType,
-      senderOpenId: params.senderOpenId,
+      threadId: params.threadId ?? existing?.threadId,
+      senderOpenId: params.senderOpenId ?? existing?.senderOpenId,
       agentIdOverride: existing?.agentIdOverride,
       modelOverride: existing?.modelOverride,
       orcaSessionId: existing?.orcaSessionId,
@@ -121,7 +130,8 @@ export class SessionStore {
     botId: string
     sessionKey: string
     chatId: string
-    chatType: 'p2p' | 'group'
+    chatType: FeishuChatType
+    threadId?: string
     senderOpenId?: string
     orcaSessionId: string
     orcaHandle: string
@@ -132,6 +142,8 @@ export class SessionStore {
     const rec: SessionRecord = existing
       ? {
           ...existing,
+          chatType: params.chatType,
+          threadId: params.threadId ?? existing.threadId,
           turns: existing.orcaSessionId === params.orcaSessionId ? existing.turns : [],
           orcaSessionId: params.orcaSessionId,
           orcaHandle: params.orcaHandle,
@@ -143,6 +155,7 @@ export class SessionStore {
           botId: params.botId,
           chatId: params.chatId,
           chatType: params.chatType,
+          threadId: params.threadId,
           senderOpenId: params.senderOpenId,
           orcaSessionId: params.orcaSessionId,
           orcaHandle: params.orcaHandle,
@@ -175,14 +188,17 @@ export class SessionStore {
     botId: string,
     sessionKey: string,
     chatId: string,
-    chatType: 'p2p' | 'group',
-    agentId: string
+    chatType: FeishuChatType,
+    agentId: string,
+    threadId?: string
   ): Promise<SessionRecord> {
     const key = this.mapKey(botId, sessionKey)
     const existing = this.sessions.get(key)
     const rec: SessionRecord = existing
       ? {
           ...existing,
+          chatType,
+          threadId: threadId ?? existing.threadId,
           agentIdOverride: agentId,
           // Switching agent starts a fresh Orca session for the new agent
           orcaSessionId: undefined,
@@ -195,6 +211,7 @@ export class SessionStore {
           botId,
           chatId,
           chatType,
+          threadId,
           agentIdOverride: agentId,
           turns: [],
           updatedAt: Date.now()
@@ -208,18 +225,20 @@ export class SessionStore {
     botId: string,
     sessionKey: string,
     chatId: string,
-    chatType: 'p2p' | 'group',
-    model: string | undefined
+    chatType: FeishuChatType,
+    model: string | undefined,
+    threadId?: string
   ): Promise<SessionRecord> {
     const key = this.mapKey(botId, sessionKey)
     const existing = this.sessions.get(key)
     const rec: SessionRecord = existing
-      ? { ...existing, modelOverride: model, updatedAt: Date.now() }
+      ? { ...existing, chatType, threadId: threadId ?? existing.threadId, modelOverride: model, updatedAt: Date.now() }
       : {
           sessionKey,
           botId,
           chatId,
           chatType,
+          threadId,
           modelOverride: model,
           turns: [],
           updatedAt: Date.now()

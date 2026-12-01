@@ -1,3 +1,5 @@
+import type { FeishuChatType } from '../../shared/types'
+
 export interface FeishuMention {
   key: string
   openId?: string
@@ -7,7 +9,9 @@ export interface FeishuMention {
 export interface ParsedFeishuMessage {
   messageId: string
   chatId: string
-  chatType: 'p2p' | 'group'
+  chatType: FeishuChatType
+  /** Present when message belongs to a Feishu group topic / message thread (omt_...). */
+  threadId?: string
   senderOpenId: string
   messageType: string
   rawText: string
@@ -30,6 +34,9 @@ export interface RawFeishuMessageEvent {
   }
   message?: {
     message_id?: string
+    root_id?: string
+    parent_id?: string
+    thread_id?: string
     chat_id?: string
     chat_type?: string
     message_type?: string
@@ -128,8 +135,13 @@ export function parseFeishuMessageEvent(
   if (!msg?.message_id || !msg.chat_id) return null
 
   // Ignore messages sent by bots/apps to prevent loops
-  if (event.sender?.sender_type !== 'user' || !event.sender.sender_id?.open_id ||
-      (msg.chat_type !== 'group' && msg.chat_type !== 'p2p')) {
+  const allowedChatTypes = new Set(['p2p', 'group', 'topic', 'topic_group'])
+  if (
+    event.sender?.sender_type !== 'user' ||
+    !event.sender.sender_id?.open_id ||
+    !msg.chat_type ||
+    !allowedChatTypes.has(msg.chat_type)
+  ) {
     return null
   }
 
@@ -147,7 +159,14 @@ export function parseFeishuMessageEvent(
   const mentionedBot = Boolean(botOpenId) && mentions.some(m => m.openId === botOpenId)
 
   const cleanText = stripMentionPlaceholders(rawText, mentions)
-  const chatType: 'p2p' | 'group' = msg.chat_type === 'group' ? 'group' : 'p2p'
+  const rawThreadId =
+    msg.thread_id?.trim() ||
+    (msg.chat_type === 'topic' || msg.chat_type === 'topic_group'
+      ? msg.root_id?.trim() || msg.message_id
+      : '')
+  const threadId = msg.chat_type === 'p2p' || !rawThreadId ? undefined : rawThreadId
+  const chatType: FeishuChatType =
+    msg.chat_type === 'p2p' ? 'p2p' : threadId ? 'topic' : 'group'
   const senderOpenId = event.sender?.sender_id?.open_id ?? ''
   const createTime = msg.create_time ? Number(msg.create_time) || Date.now() : Date.now()
 
@@ -155,6 +174,7 @@ export function parseFeishuMessageEvent(
     messageId: msg.message_id,
     chatId: msg.chat_id,
     chatType,
+    ...(threadId ? { threadId } : {}),
     senderOpenId,
     messageType,
     rawText,

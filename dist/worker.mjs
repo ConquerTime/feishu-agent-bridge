@@ -133530,6 +133530,20 @@ async function listSelectableChats(cwd, agentId) {
   return (env.result?.agents ?? []).filter((a) => a.kind === "chat" && a.agent === agentId && a.worktreeId === wt.id && a.orcaSessionId).map((a) => ({ id: a.orcaSessionId, title: a.title || agentId }));
 }
 __name(listSelectableChats, "listSelectableChats");
+function formatOrcaTabTitle(botName, chatType, threadId) {
+  if (chatType === "topic") {
+    const shortTopic = threadId ? threadId.replace(/^omt_/, "").slice(-6) : "";
+    return shortTopic ? `\u98DE\u4E66 \xB7 ${botName} \xB7 \u8BDD\u9898#${shortTopic}` : `\u98DE\u4E66 \xB7 ${botName} \xB7 \u8BDD\u9898`;
+  }
+  if (chatType === "group") {
+    return `\u98DE\u4E66 \xB7 ${botName} \xB7 \u7FA4\u804A`;
+  }
+  if (chatType === "p2p") {
+    return `\u98DE\u4E66 \xB7 ${botName} \xB7 \u79C1\u804A`;
+  }
+  return `\u98DE\u4E66 \xB7 ${botName}`;
+}
+__name(formatOrcaTabTitle, "formatOrcaTabTitle");
 async function runViaOrcaWorkspaceSession(params) {
   const orcaBin = await resolveOrcaBinary();
   if (!orcaBin) return { handledByOrca: false };
@@ -133618,7 +133632,7 @@ ${params.systemPrompt.trim()}`);
         }
       };
     }
-    const tabTitle = `\u98DE\u4E66 \xB7 ${params.botName}`;
+    const tabTitle = formatOrcaTabTitle(params.botName, params.chatType, params.threadId);
     if (extracted.surface === "chat") {
       void runOrcaJson(
         orcaBin,
@@ -133648,10 +133662,12 @@ ${params.systemPrompt.trim()}`);
     };
     await params.onBinding(activeBinding);
   } else {
-    const followUpBody = `${readOnlyPrefix}${params.userPrompt}`;
+    const relayNote = "[Feishu Bridge Note: Relayed user message from Feishu/Lark (the sender terminal has already closed). Reply directly in this chat conversation ONLY \u2014 do NOT run `orca orchestration reply`.]";
+    const body = `${readOnlyPrefix}${params.userPrompt}
+
+${relayNote}`;
     const subject = `Feishu ${randomUUID()}`;
     if (activeBinding.orcaSurface === "chat") mailSubject = subject;
-    const body = [params.systemPrompt?.trim(), followUpBody].filter(Boolean).join("\n\n");
     try {
       await deliverChatMail(
         orcaBin,
@@ -133773,6 +133789,8 @@ var OrcaAgentAdapter = class {
     const res = await runViaOrcaWorkspaceSession({
       agentId: this.id,
       botName: task.orcaContext?.botName ?? "Feishu",
+      chatType: task.orcaContext?.chatType,
+      threadId: task.orcaContext?.threadId,
       cwd: task.cwd,
       userPrompt: task.prompt,
       systemPrompt: task.systemPrompt,
@@ -134109,7 +134127,8 @@ __name(stripMentionPlaceholders, "stripMentionPlaceholders");
 function parseFeishuMessageEvent(event, botOpenId, _botName) {
   const msg = event?.message;
   if (!msg?.message_id || !msg.chat_id) return null;
-  if (event.sender?.sender_type !== "user" || !event.sender.sender_id?.open_id || msg.chat_type !== "group" && msg.chat_type !== "p2p") {
+  const allowedChatTypes = /* @__PURE__ */ new Set(["p2p", "group", "topic", "topic_group"]);
+  if (event.sender?.sender_type !== "user" || !event.sender.sender_id?.open_id || !msg.chat_type || !allowedChatTypes.has(msg.chat_type)) {
     return null;
   }
   const messageType = msg.message_type || "text";
@@ -134121,13 +134140,16 @@ function parseFeishuMessageEvent(event, botOpenId, _botName) {
   }));
   const mentionedBot = Boolean(botOpenId) && mentions.some((m) => m.openId === botOpenId);
   const cleanText = stripMentionPlaceholders(rawText, mentions);
-  const chatType = msg.chat_type === "group" ? "group" : "p2p";
+  const rawThreadId = msg.thread_id?.trim() || (msg.chat_type === "topic" || msg.chat_type === "topic_group" ? msg.root_id?.trim() || msg.message_id : "");
+  const threadId = msg.chat_type === "p2p" || !rawThreadId ? void 0 : rawThreadId;
+  const chatType = msg.chat_type === "p2p" ? "p2p" : threadId ? "topic" : "group";
   const senderOpenId = event.sender?.sender_id?.open_id ?? "";
   const createTime = msg.create_time ? Number(msg.create_time) || Date.now() : Date.now();
   return {
     messageId: msg.message_id,
     chatId: msg.chat_id,
     chatType,
+    ...threadId ? { threadId } : {},
     senderOpenId,
     messageType,
     rawText,
@@ -134689,7 +134711,11 @@ async function sendTextReply(client, params) {
     const res2 = await withFeishuRetry(
       () => client.im.v1.message.reply({
         path: { message_id: params.replyToMessageId },
-        data: { msg_type: "text", content }
+        data: {
+          msg_type: "text",
+          content,
+          ...params.replyInThread ? { reply_in_thread: true } : {}
+        }
       })
     );
     return res2?.data?.message_id;
@@ -134708,7 +134734,11 @@ async function sendCardReply(client, params) {
     const res2 = await withFeishuRetry(
       () => client.im.v1.message.reply({
         path: { message_id: params.replyToMessageId },
-        data: { msg_type: "interactive", content: params.cardJson }
+        data: {
+          msg_type: "interactive",
+          content: params.cardJson,
+          ...params.replyInThread ? { reply_in_thread: true } : {}
+        }
       })
     );
     return res2?.data?.message_id;
@@ -134788,8 +134818,14 @@ __name(parseBuiltinCommand, "parseBuiltinCommand");
 var SESSIONS_STORAGE_KEY = "fab:sessions:v1";
 var MAX_TOTAL_SESSIONS = 100;
 var MAX_TURN_CHARS = 4e3;
-function makeSessionKey(chatType, chatId, senderOpenId) {
-  return chatType === "group" ? `group:${chatId}` : `p2p:${senderOpenId || chatId}`;
+function makeSessionKey(chatType, chatId, senderOpenId, threadId) {
+  if (chatType === "p2p") {
+    return `p2p:${senderOpenId || chatId}`;
+  }
+  if (chatType === "topic" || threadId) {
+    return `topic:${chatId}:${threadId || chatId}`;
+  }
+  return `group:${chatId}`;
 }
 __name(makeSessionKey, "makeSessionKey");
 var SessionStore = class {
@@ -134860,7 +134896,8 @@ var SessionStore = class {
       botId: params.botId,
       chatId: params.chatId,
       chatType: params.chatType,
-      senderOpenId: params.senderOpenId,
+      threadId: params.threadId ?? existing?.threadId,
+      senderOpenId: params.senderOpenId ?? existing?.senderOpenId,
       agentIdOverride: existing?.agentIdOverride,
       modelOverride: existing?.modelOverride,
       orcaSessionId: existing?.orcaSessionId,
@@ -134878,6 +134915,8 @@ var SessionStore = class {
     const existing = this.sessions.get(key);
     const rec = existing ? {
       ...existing,
+      chatType: params.chatType,
+      threadId: params.threadId ?? existing.threadId,
       turns: existing.orcaSessionId === params.orcaSessionId ? existing.turns : [],
       orcaSessionId: params.orcaSessionId,
       orcaHandle: params.orcaHandle,
@@ -134888,6 +134927,7 @@ var SessionStore = class {
       botId: params.botId,
       chatId: params.chatId,
       chatType: params.chatType,
+      threadId: params.threadId,
       senderOpenId: params.senderOpenId,
       orcaSessionId: params.orcaSessionId,
       orcaHandle: params.orcaHandle,
@@ -134913,11 +134953,13 @@ var SessionStore = class {
     this.sessions.set(key, next);
     await this.persist();
   }
-  async setAgentOverride(botId, sessionKey, chatId, chatType, agentId) {
+  async setAgentOverride(botId, sessionKey, chatId, chatType, agentId, threadId) {
     const key = this.mapKey(botId, sessionKey);
     const existing = this.sessions.get(key);
     const rec = existing ? {
       ...existing,
+      chatType,
+      threadId: threadId ?? existing.threadId,
       agentIdOverride: agentId,
       // Switching agent starts a fresh Orca session for the new agent
       orcaSessionId: void 0,
@@ -134929,6 +134971,7 @@ var SessionStore = class {
       botId,
       chatId,
       chatType,
+      threadId,
       agentIdOverride: agentId,
       turns: [],
       updatedAt: Date.now()
@@ -134937,14 +134980,15 @@ var SessionStore = class {
     await this.persist();
     return rec;
   }
-  async setModelOverride(botId, sessionKey, chatId, chatType, model) {
+  async setModelOverride(botId, sessionKey, chatId, chatType, model, threadId) {
     const key = this.mapKey(botId, sessionKey);
     const existing = this.sessions.get(key);
-    const rec = existing ? { ...existing, modelOverride: model, updatedAt: Date.now() } : {
+    const rec = existing ? { ...existing, chatType, threadId: threadId ?? existing.threadId, modelOverride: model, updatedAt: Date.now() } : {
       sessionKey,
       botId,
       chatId,
       chatType,
+      threadId,
       modelOverride: model,
       turns: [],
       updatedAt: Date.now()
@@ -135058,8 +135102,9 @@ var MessagePipeline = class {
       });
     } catch {
     }
-    const sessionKey = makeSessionKey(msg.chatType, msg.chatId, msg.senderOpenId);
+    const sessionKey = makeSessionKey(msg.chatType, msg.chatId, msg.senderOpenId, msg.threadId);
     const text = msg.cleanText.trim();
+    const replyInThread = msg.chatType === "topic";
     this.logs.info(
       "pipeline",
       `Accepted ${msg.chatType} msg (${msg.messageType}, ${text.length} chars, session=${sessionKey})`,
@@ -135069,6 +135114,7 @@ var MessagePipeline = class {
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
+        replyInThread,
         text: "Please send a text or rich-text message."
       });
       return;
@@ -135086,6 +135132,7 @@ var MessagePipeline = class {
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
+        replyInThread,
         text: `Configured agent "${agentId}" is not available. Please check plugin settings.`
       });
       return;
@@ -135095,6 +135142,7 @@ var MessagePipeline = class {
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
+        replyInThread,
         text: `Bot is currently busy (${runtime.activeTasks}/${bot.maxConcurrency} tasks running). Please try again shortly.`
       });
       return;
@@ -135105,7 +135153,12 @@ var MessagePipeline = class {
       cwd = ws.defaultCwd;
     }
     if (this.isChatBusy(bot.id, sessionKey)) {
-      await sendTextReply(client, { chatId: msg.chatId, replyToMessageId: msg.messageId, text: "This chat already has a pending or running task." });
+      await sendTextReply(client, {
+        chatId: msg.chatId,
+        replyToMessageId: msg.messageId,
+        replyInThread,
+        text: "This chat already has a pending or running task."
+      });
       return;
     }
     if (bot.safetyMode === "confirm") {
@@ -135127,6 +135180,7 @@ var MessagePipeline = class {
       client,
       chatId: msg.chatId,
       chatType: msg.chatType,
+      threadId: msg.threadId,
       replyToMessageId: msg.messageId,
       senderOpenId: msg.senderOpenId,
       sessionKey,
@@ -135148,7 +135202,7 @@ var MessagePipeline = class {
     const chats = await listSelectableChats(cwd, agent);
     return chats.filter((c) => !this.sessions.isBoundElsewhere(c.id, bot.id, sessionKey));
   }
-  async selectSession(bot, sessionKey, chatId, chatType, id) {
+  async selectSession(bot, sessionKey, chatId, chatType, id, threadId) {
     if (id !== null && !(await this.sessionOptions(bot, sessionKey)).some((c) => c.id === id)) {
       throw new Error("Select an idle Orca Chat in this workspace for the configured agent.");
     }
@@ -135162,6 +135216,7 @@ var MessagePipeline = class {
         sessionKey,
         chatId,
         chatType,
+        threadId,
         orcaSessionId: id,
         orcaHandle: `orca_session_id:${id}`,
         orcaSurface: "chat"
@@ -135170,6 +135225,13 @@ var MessagePipeline = class {
     this.orca.panels.post("bridge.sessionsUpdated", { botId: bot.id, sessions: jsonClean(this.sessions.listByBot(bot.id)) });
   }
   async handleBuiltinCommand(bot, client, msg, sessionKey, cmd) {
+    const replyInThread = msg.chatType === "topic";
+    const reply = /* @__PURE__ */ __name((text) => sendTextReply(client, {
+      chatId: msg.chatId,
+      replyToMessageId: msg.messageId,
+      replyInThread,
+      text
+    }), "reply");
     if (cmd.kind === "help") {
       const helpText = [
         `${bot.name} \u2014 Available Commands:`,
@@ -135181,21 +135243,16 @@ var MessagePipeline = class {
         "/agent <name> \u2014 Switch active agent for this chat (admins only)",
         "/model <name|default> \u2014 Override model for this chat (admins only)"
       ].join("\n");
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: helpText
-      });
+      await reply(helpText);
       return;
     }
-    const reply = /* @__PURE__ */ __name((text) => sendTextReply(client, { chatId: msg.chatId, replyToMessageId: msg.messageId, text }), "reply");
     if (cmd.kind === "session") {
       try {
         if (cmd.selection === "new") {
-          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, null);
+          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, null, msg.threadId);
           await reply("\u4E0B\u4E00\u6761\u6D88\u606F\u5C06\u5728 Orca \u65B0\u5F00\u4F1A\u8BDD\uFF0C\u539F\u4F1A\u8BDD\u4E0D\u4F1A\u5220\u9664\u3002");
         } else if (!isBotAdmin(bot, msg.senderOpenId) || msg.chatType !== "p2p") {
-          await reply("\u4EC5\u7BA1\u7406\u5458\u79C1\u804A\u53EF\u5217\u51FA\u6216\u9009\u62E9\u5DF2\u6709 Orca \u4F1A\u8BDD\u3002\u7FA4\u804A\u8BF7\u5728\u672C\u673A\u63D2\u4EF6\u9762\u677F\u9009\u62E9\u3002");
+          await reply("\u4EC5\u7BA1\u7406\u5458\u79C1\u804A\u53EF\u5217\u51FA\u6216\u9009\u62E9\u5DF2\u6709 Orca \u4F1A\u8BDD\u3002\u7FA4\u804A\u6216\u7FA4\u8BDD\u9898\u8BF7\u5728\u672C\u673A\u63D2\u4EF6\u9762\u677F\u9009\u62E9\u3002");
         } else if (!cmd.selection || cmd.selection === "list") {
           const options = await this.sessionOptions(bot, sessionKey);
           await reply([
@@ -135204,7 +135261,7 @@ var MessagePipeline = class {
             ...options.length ? [] : ["\u5F53\u524D\u6CA1\u6709\u53EF\u9009\u7684\u7A7A\u95F2 Chat\u3002"]
           ].join("\n"));
         } else {
-          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, cmd.selection);
+          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, cmd.selection, msg.threadId);
           await reply(`\u4E0B\u4E00\u6761\u6D88\u606F\u5C06\u7EED\u804A Orca \u4F1A\u8BDD ${cmd.selection}\u3002`);
         }
       } catch (err) {
@@ -135222,11 +135279,7 @@ var MessagePipeline = class {
         botId: bot.id,
         sessions: jsonClean(this.sessions.listByBot(bot.id))
       });
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: "Conversation context has been cleared."
-      });
+      await reply("Conversation context has been cleared.");
       return;
     }
     if (cmd.kind === "status") {
@@ -135237,6 +135290,7 @@ var MessagePipeline = class {
       const st = this.botStore.getStats(bot.id);
       const statusText = [
         `Bot: ${bot.name} (${rt.state})`,
+        `Chat kind: ${msg.chatType}${msg.threadId ? ` (${msg.threadId})` : ""}`,
         `Agent: ${activeAgent}`,
         `Model: ${activeModel}`,
         `Safety mode: ${bot.safetyMode}`,
@@ -135245,41 +135299,25 @@ var MessagePipeline = class {
         `Session turns: ${Math.floor((rec?.turns.length ?? 0) / 2)}/${bot.maxHistoryTurns}`,
         `Today messages: ${st.todayMessages}`
       ].join("\n");
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: statusText
-      });
+      await reply(statusText);
       return;
     }
     if (cmd.kind === "agent") {
       if (!isBotAdmin(bot, msg.senderOpenId)) {
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: "Permission denied: only configured bot admins can switch agents."
-        });
+        await reply("Permission denied: only configured bot admins can switch agents.");
         return;
       }
       const list = this.agents.listCached();
       if (!cmd.targetAgent) {
         const available = list.map((a) => `- ${a.id} (${a.available ? "available" : "unavailable"})`).join("\n");
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: `Usage: /agent <name>
+        await reply(`Usage: /agent <name>
 Detected agents:
-${available}`
-        });
+${available}`);
         return;
       }
       const found = list.find((a) => a.id === cmd.targetAgent && a.available);
       if (!found) {
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: `Agent "${cmd.targetAgent}" is not available on this host.`
-        });
+        await reply(`Agent "${cmd.targetAgent}" is not available on this host.`);
         return;
       }
       await this.sessions.setAgentOverride(
@@ -135287,37 +135325,26 @@ ${available}`
         sessionKey,
         msg.chatId,
         msg.chatType,
-        found.id
+        found.id,
+        msg.threadId
       );
       this.orca.panels.post("bridge.sessionsUpdated", {
         botId: bot.id,
         sessions: jsonClean(this.sessions.listByBot(bot.id))
       });
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: `Switched session agent to "${found.displayName}" (${found.id}).`
-      });
+      await reply(`Switched session agent to "${found.displayName}" (${found.id}).`);
       return;
     }
     if (cmd.kind === "model") {
       if (!isBotAdmin(bot, msg.senderOpenId)) {
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: "Permission denied: only configured bot admins can switch models."
-        });
+        await reply("Permission denied: only configured bot admins can switch models.");
         return;
       }
       if (!cmd.targetModel) {
         const rec = this.sessions.get(bot.id, sessionKey);
         const cur = rec?.modelOverride || bot.model.trim() || "(CLI default)";
-        await sendTextReply(client, {
-          chatId: msg.chatId,
-          replyToMessageId: msg.messageId,
-          text: `Current model: ${cur}
-Usage: /model <model-id> or /model default`
-        });
+        await reply(`Current model: ${cur}
+Usage: /model <model-id> or /model default`);
         return;
       }
       const nextModel = cmd.targetModel.toLowerCase() === "default" ? void 0 : cmd.targetModel;
@@ -135326,17 +135353,16 @@ Usage: /model <model-id> or /model default`
         sessionKey,
         msg.chatId,
         msg.chatType,
-        nextModel
+        nextModel,
+        msg.threadId
       );
       this.orca.panels.post("bridge.sessionsUpdated", {
         botId: bot.id,
         sessions: jsonClean(this.sessions.listByBot(bot.id))
       });
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        text: nextModel ? `Switched session model to "${nextModel}".` : `Reset session model to bot default (${bot.model.trim() || "CLI default"}).`
-      });
+      await reply(
+        nextModel ? `Switched session model to "${nextModel}".` : `Reset session model to bot default (${bot.model.trim() || "CLI default"}).`
+      );
     }
   }
   async requestUserConfirmation(params) {
@@ -135349,6 +135375,7 @@ Usage: /model <model-id> or /model default`
       botId: params.bot.id,
       chatId: params.msg.chatId,
       chatType: params.msg.chatType,
+      threadId: params.msg.threadId,
       replyToMessageId: params.msg.messageId,
       senderOpenId: params.msg.senderOpenId,
       sessionKey: params.sessionKey,
@@ -135365,6 +135392,7 @@ Usage: /model <model-id> or /model default`
       botId: params.bot.id,
       sessionKey: params.sessionKey,
       chatType: params.msg.chatType,
+      threadId: params.msg.threadId,
       agentId: params.agentId,
       status: "pending_confirm",
       durationMs: 0,
@@ -135382,6 +135410,7 @@ Usage: /model <model-id> or /model default`
     await sendCardReply(params.client, {
       chatId: params.msg.chatId,
       replyToMessageId: params.msg.messageId,
+      replyInThread: params.msg.chatType === "topic",
       cardJson
     });
   }
@@ -135409,6 +135438,7 @@ Usage: /model <model-id> or /model default`
         botId: bot.id,
         sessionKey: pending.sessionKey,
         chatType: pending.chatType,
+        threadId: pending.threadId,
         agentId: pending.agentId,
         status: "cancelled",
         durationMs: Date.now() - pending.createdAt,
@@ -135436,6 +135466,7 @@ Usage: /model <model-id> or /model default`
       client,
       chatId: pending.chatId,
       chatType: pending.chatType,
+      threadId: pending.threadId,
       replyToMessageId: pending.replyToMessageId,
       senderOpenId: pending.senderOpenId,
       sessionKey: pending.sessionKey,
@@ -135474,11 +135505,13 @@ Usage: /model <model-id> or /model default`
   async executeAgentTask(params) {
     const adapter = this.agents.getAdapter(params.agentId);
     if (!adapter) return;
+    const replyInThread = params.chatType === "topic";
     const chatKey = `${params.bot.id}::${params.sessionKey}`;
     if (this.runningChats.has(chatKey)) {
       await sendTextReply(params.client, {
         chatId: params.chatId,
         replyToMessageId: params.replyToMessageId,
+        replyInThread,
         text: "This chat already has a running task. Please wait for its reply."
       });
       return;
@@ -135495,6 +135528,7 @@ Usage: /model <model-id> or /model default`
       botId: params.bot.id,
       sessionKey: params.sessionKey,
       chatType: params.chatType,
+      threadId: params.threadId,
       agentId: params.agentId,
       status: "running",
       durationMs: 0,
@@ -135540,9 +135574,10 @@ Usage: /model <model-id> or /model default`
         streamMessageId = await sendCardReply(params.client, {
           chatId: params.chatId,
           replyToMessageId: params.replyToMessageId,
+          replyInThread,
           cardJson: buildReplyCard({
             title: `${params.bot.name} \xB7 Thinking\u2026`,
-            body: "Running coding agent\u2026",
+            body: "Running agent\u2026",
             status: "streaming",
             footer: `${adapter.displayName} \xB7 ${params.bot.safetyMode}`
           })
@@ -135573,6 +135608,8 @@ Usage: /model <model-id> or /model default`
           signal: controller.signal,
           orcaContext: {
             botName: params.bot.name,
+            chatType: params.chatType,
+            threadId: params.threadId,
             existingBinding,
             onBinding: /* @__PURE__ */ __name(async (binding) => {
               if (this.sessions.isBoundElsewhere(binding.orcaSessionId, params.bot.id, params.sessionKey)) {
@@ -135583,6 +135620,7 @@ Usage: /model <model-id> or /model default`
                 sessionKey: params.sessionKey,
                 chatId: params.chatId,
                 chatType: params.chatType,
+                threadId: params.threadId,
                 senderOpenId: params.senderOpenId,
                 orcaSessionId: binding.orcaSessionId,
                 orcaHandle: binding.orcaHandle,
@@ -135618,6 +135656,7 @@ Usage: /model <model-id> or /model default`
         await sendCardReply(params.client, {
           chatId: params.chatId,
           replyToMessageId: params.replyToMessageId,
+          replyInThread,
           cardJson: buildReplyCard({
             title: result.ok ? params.bot.name : `${params.bot.name} \xB7 Error`,
             body: finalBody,
@@ -135632,6 +135671,7 @@ Usage: /model <model-id> or /model default`
           sessionKey: params.sessionKey,
           chatId: params.chatId,
           chatType: params.chatType,
+          threadId: params.threadId,
           senderOpenId: params.senderOpenId,
           userText: params.prompt,
           assistantText: finalBody,
@@ -135656,6 +135696,7 @@ Usage: /model <model-id> or /model default`
         botId: params.bot.id,
         sessionKey: params.sessionKey,
         chatType: params.chatType,
+        threadId: params.threadId,
         agentId: params.agentId,
         status: result.ok ? "success" : "error",
         durationMs,
@@ -135682,7 +135723,7 @@ Usage: /model <model-id> or /model default`
       this.logs.error("pipeline", `Task execution threw: ${errMsg}`, params.bot.id);
       await this.botStore.recordTaskCompleted(params.bot.id, false, durationMs);
       await notifyUser(this.orca, `Feishu Bot "${params.bot.name}" \u2014 Error`, errMsg);
-      const fallbackMsg = "Sorry, an internal error occurred while running the coding agent.";
+      const fallbackMsg = "Sorry, an internal error occurred while running the agent.";
       try {
         if (streamMessageId) {
           await patchCardMessage(
@@ -135699,6 +135740,7 @@ Usage: /model <model-id> or /model default`
           await sendTextReply(params.client, {
             chatId: params.chatId,
             replyToMessageId: params.replyToMessageId,
+            replyInThread,
             text: fallbackMsg
           });
         }
@@ -135709,6 +135751,7 @@ Usage: /model <model-id> or /model default`
         botId: params.bot.id,
         sessionKey: params.sessionKey,
         chatType: params.chatType,
+        threadId: params.threadId,
         agentId: params.agentId,
         status: "error",
         durationMs,
@@ -136387,7 +136430,14 @@ async function activate(orca) {
     const { bot, session } = panelSession(raw);
     const { id } = raw;
     if (id !== null && typeof id !== "string") throw new Error("Invalid session id.");
-    await pipeline.selectSession(bot, session.sessionKey, session.chatId, session.chatType, id);
+    await pipeline.selectSession(
+      bot,
+      session.sessionKey,
+      session.chatId,
+      session.chatType,
+      id,
+      session.threadId
+    );
     return { ok: true };
   });
   orca.panels.handle("sessions.clear", async (raw) => {
