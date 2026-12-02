@@ -118,11 +118,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   orca.panels.handle('bridge.getState', async (): Promise<BridgeSnapshot> => {
     capabilities = await probeHostCapabilities(orca)
-    const { defaultCwd, workspaces } = await readWorkspaceDefaults(orca)
+    const { defaultWorkspaceId, defaultCwd, workspaces } = await readWorkspaceDefaults(orca)
     return jsonClean({
       bots: botStore.listConfigs().map((c) => toBotView(c.id)),
       agents: agentRegistry.listCached(),
       capabilities,
+      defaultWorkspaceId,
       defaultCwd,
       workspaces,
       recentTasks: pipeline.listRecentTasks(),
@@ -133,9 +134,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   orca.panels.handle('bots.create', async (raw) => {
     const input = validateBotCreateInput(raw)
-    if (!input.agentId) {
-      input.agentId = agentRegistry.getDefaultAvailableId()
-    }
     const cached = getCachedBotIdentity(input.appId)
     if (!input.avatarDataUri && cached?.avatarDataUri) {
       input.avatarDataUri = cached.avatarDataUri
@@ -158,6 +156,26 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const input = validateBotUpdateInput(raw)
     const before = botStore.getConfig(input.id)
     const updated = await botStore.update(input)
+    if (
+      before &&
+      (before.workspaceId !== updated.workspaceId || before.agentId !== updated.agentId)
+    ) {
+      await sessionStore.clearAllOrcaBindingsForBot(updated.id)
+      orca.panels.post('bridge.sessionsUpdated', {
+        botId: updated.id,
+        sessions: jsonClean(sessionStore.listByBot(updated.id))
+      })
+    }
+    if (
+      before &&
+      (before.systemPrompt !== updated.systemPrompt || before.contextDir !== updated.contextDir)
+    ) {
+      await sessionStore.resetContextSyncForBot(updated.id)
+      orca.panels.post('bridge.sessionsUpdated', {
+        botId: updated.id,
+        sessions: jsonClean(sessionStore.listByBot(updated.id))
+      })
+    }
     const credsChanged =
       before &&
       (before.appId !== updated.appId ||

@@ -113,6 +113,8 @@ export class SessionStore {
       chatType: params.chatType,
       threadId: params.threadId ?? existing?.threadId,
       senderOpenId: params.senderOpenId ?? existing?.senderOpenId,
+      paused: existing?.paused,
+      contextSynced: existing?.contextSynced,
       agentIdOverride: existing?.agentIdOverride,
       modelOverride: existing?.modelOverride,
       orcaSessionId: existing?.orcaSessionId,
@@ -145,6 +147,8 @@ export class SessionStore {
           chatType: params.chatType,
           threadId: params.threadId ?? existing.threadId,
           turns: existing.orcaSessionId === params.orcaSessionId ? existing.turns : [],
+          contextSynced:
+            existing.orcaSessionId === params.orcaSessionId ? existing.contextSynced : false,
           orcaSessionId: params.orcaSessionId,
           orcaHandle: params.orcaHandle,
           orcaSurface: params.orcaSurface,
@@ -157,6 +161,7 @@ export class SessionStore {
           chatType: params.chatType,
           threadId: params.threadId,
           senderOpenId: params.senderOpenId,
+          contextSynced: false,
           orcaSessionId: params.orcaSessionId,
           orcaHandle: params.orcaHandle,
           orcaSurface: params.orcaSurface,
@@ -176,12 +181,85 @@ export class SessionStore {
     const key = this.mapKey(botId, sessionKey)
     const existing = this.sessions.get(key)
     if (!existing) return
-    const next: SessionRecord = { ...existing, turns: [], updatedAt: Date.now() }
+    const next: SessionRecord = { ...existing, paused: false, turns: [], updatedAt: Date.now() }
     delete next.orcaSessionId
     delete next.orcaHandle
     delete next.orcaSurface
+    delete next.contextSynced
     this.sessions.set(key, next)
     await this.persist()
+  }
+
+  async clearAllOrcaBindingsForBot(botId: string): Promise<void> {
+    let changed = false
+    for (const [key, rec] of this.sessions.entries()) {
+      if (rec.botId === botId && rec.orcaSessionId) {
+        const next: SessionRecord = { ...rec, updatedAt: Date.now() }
+        delete next.orcaSessionId
+        delete next.orcaHandle
+        delete next.orcaSurface
+        delete next.contextSynced
+        this.sessions.set(key, next)
+        changed = true
+      }
+    }
+    if (changed) {
+      await this.persist()
+    }
+  }
+
+  async markContextSynced(botId: string, sessionKey: string): Promise<void> {
+    const key = this.mapKey(botId, sessionKey)
+    const existing = this.sessions.get(key)
+    if (!existing || existing.contextSynced) return
+    this.sessions.set(key, { ...existing, contextSynced: true, updatedAt: Date.now() })
+    await this.persist()
+  }
+
+  async resetContextSyncForBot(botId: string): Promise<void> {
+    let changed = false
+    for (const [key, rec] of this.sessions.entries()) {
+      if (rec.botId === botId && rec.contextSynced) {
+        this.sessions.set(key, { ...rec, contextSynced: false, updatedAt: Date.now() })
+        changed = true
+      }
+    }
+    if (changed) await this.persist()
+  }
+
+  async setPaused(
+    botId: string,
+    sessionKey: string,
+    chatId: string,
+    chatType: FeishuChatType,
+    paused: boolean,
+    threadId?: string,
+    senderOpenId?: string
+  ): Promise<SessionRecord> {
+    const key = this.mapKey(botId, sessionKey)
+    const existing = this.sessions.get(key)
+    const rec: SessionRecord = existing
+      ? {
+          ...existing,
+          chatType,
+          threadId: threadId ?? existing.threadId,
+          paused,
+          updatedAt: Date.now()
+        }
+      : {
+          sessionKey,
+          botId,
+          chatId,
+          chatType,
+          threadId,
+          senderOpenId,
+          paused,
+          turns: [],
+          updatedAt: Date.now()
+        }
+    this.sessions.set(key, rec)
+    await this.persist()
+    return rec
   }
 
   async setAgentOverride(
@@ -204,6 +282,7 @@ export class SessionStore {
           orcaSessionId: undefined,
           orcaHandle: undefined,
           orcaSurface: undefined,
+          contextSynced: undefined,
           updatedAt: Date.now()
         }
       : {

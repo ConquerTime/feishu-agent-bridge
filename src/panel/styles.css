@@ -191,9 +191,25 @@ body,
 /* Equal-width button group when splitting horizontal space */
 .fab-equal-actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  /* `min()` keeps the track from exceeding a very narrow panel; the button
+     rule below lets long Chinese/English labels wrap instead of overflowing. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr));
   gap: var(--fab-space-2);
   width: 100%;
+  min-width: 0;
+}
+
+.fab-equal-actions > .fab-btn {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding: 6px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  text-align: center;
+  flex-shrink: 1;
 }
 
 .fab-main {
@@ -684,7 +700,12 @@ body,
   border-color: var(--orca-primary);
 }
 
-.fab-sr-only:focus-visible + .fab-checkbox-box {
+.fab-checkbox-row:focus-visible {
+  outline: none;
+  background: var(--fab-surface-hover);
+}
+
+.fab-checkbox-row:focus-visible .fab-checkbox-box {
   box-shadow: 0 0 0 2px var(--fab-ring-soft);
   border-color: var(--orca-ring);
 }
@@ -990,8 +1011,9 @@ body,
 .fab-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: color-mix(in srgb, var(--orca-background) 72%, transparent);
-  backdrop-filter: blur(2px);
+  /* Avoid `backdrop-filter` here: on Electron/macOS focusing a control inside
+     the modal can leave the composited layer white until a repaint. */
+  background: color-mix(in srgb, var(--orca-background) 86%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;

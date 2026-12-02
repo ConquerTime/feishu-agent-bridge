@@ -2,6 +2,31 @@
 
 All notable changes to **Feishu Agent Bridge** will be documented in this file.
 
+## [0.3.0] - 2026-12-02
+
+### Added
+- Refined execution-confirmation card: agent/workspace fields, a quoted task preview, a one-line scope note, and clear `✅ 确认执行` / `取消` actions.
+- Earlier assistant messages in a turn now render inside the existing collapsible process panel; the card body uses only the turn's final assistant message.
+- Per-bot "working reaction" toggle: adds `OnIt` to the user's message when a task starts and removes it when the task ends.
+- Bot configuration mirror at `~/.feishu-agent-bridge/bots.json` (mode 0600), restored automatically when the Orca plugin storage namespace is empty after an update or dev/installed switch.
+- Explicit Orca workspace binding by exact workspace id (`<repo-id>::<path>` or `folder:<id>`), so several workspaces sharing one directory no longer collapse into the active one.
+- Workspace defaults: a bound bot inherits the workspace's creation-time agent (`createdWithAgent`) and the agent's default model unless an explicit override is set in the panel.
+- Reply format setting per bot: interactive card, Markdown rich-text bubble (`post` + `md`), or plain text.
+- AI-generated, topic-specific quick replies via `<followups>…</followups>` (2–3 concise items), with no static fallback and no tag leakage into the sent message.
+
+### Changed
+- Task timeout now defaults to 600s (10 minutes) and can be set up to 3600s; existing bots still on the old 120s default are migrated to 600s on load.
+- Context is now injected once per Orca session binding (system prompt + optional business-context directory pointer); only the compact Feishu protocol line is re-injected each turn. Large business context should live in files under the new `contextDir` setting.
+- The panel's workspace field now stores a workspace id instead of only a directory path; execution passes the id through the whole adapter chain.
+- The per-turn Feishu rule block is now one compact line (answer here, image syntax, optional `<followups>` tag) instead of two long paragraphs.
+- `/start` and internal replies honor the selected reply format; confirmation cards remain interactive.
+- `npm test` now bundles the test entry with esbuild before running `node --test`, matching the extensionless source imports used by the worker bundle.
+
+### Fixed
+- Selected workspace was dropped before `agent launch`, so tasks always ran in the active workspace.
+- Orca follow-up sessions in folder workspaces no longer fail the `worktreeId` equality check.
+- QR authorization action buttons no longer overflow on narrow panels; long labels wrap inside the button and keep the card padding.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

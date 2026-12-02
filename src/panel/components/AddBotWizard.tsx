@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
   DEFAULT_SYSTEM_PROMPT_EN,
   DEFAULT_SYSTEM_PROMPT_ZH,
@@ -7,7 +7,8 @@ import {
   type FeishuDomain,
   type QrAuthStartResult,
   type SafetyMode,
-  type TestConnectionResult
+  type TestConnectionResult,
+  type WorkspaceOption
 } from '../../shared/types'
 import type { Dictionary, Locale } from '../i18n'
 import { requestWorker } from '../rpc'
@@ -18,6 +19,8 @@ interface AddBotWizardProps {
   t: Dictionary
   locale: Locale
   agents: AgentInfo[]
+  workspaces: WorkspaceOption[]
+  defaultWorkspaceId: string
   defaultCwd: string
   onClose: () => void
   onTest: (input: { domain: FeishuDomain; appId: string; appSecret: string }) => Promise<TestConnectionResult>
@@ -28,6 +31,8 @@ export function AddBotWizard({
   t,
   locale,
   agents,
+  workspaces,
+  defaultWorkspaceId,
   defaultCwd,
   onClose,
   onTest,
@@ -61,14 +66,21 @@ export function AddBotWizard({
   const [systemPrompt, setSystemPrompt] = useState(
     locale === 'zh' ? DEFAULT_SYSTEM_PROMPT_ZH : DEFAULT_SYSTEM_PROMPT_EN
   )
-  const [agentId, setAgentId] = useState(
-    agents.find((a) => a.available)?.id ?? agents[0]?.id ?? ''
-  )
+  const [contextDir, setContextDir] = useState('')
+  // Empty means: inherit the selected workspace's creation-time agent.
+  const [workspaceId, setWorkspaceId] = useState(defaultWorkspaceId)
+  const [agentId, setAgentId] = useState('')
   const [model, setModel] = useState('')
   const [safetyMode, setSafetyMode] = useState<SafetyMode>('confirm')
+  const [reactionEnabled, setReactionEnabled] = useState(true)
   const [enableNow, setEnableNow] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
+
+  const selectedWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === workspaceId),
+    [workspaces, workspaceId]
+  )
 
   const startQrSession = async (targetDomain: FeishuDomain) => {
     if (qrInfo?.sessionId) {
@@ -182,9 +194,12 @@ export function AddBotWizard({
         appSecret: appSecret.trim(),
         enabled: enableNow,
         systemPrompt,
+        contextDir: contextDir.trim(),
         agentId,
         model: model.trim(),
-        cwd: defaultCwd,
+        workspaceId,
+        cwd: workspaceId ? (selectedWorkspace?.path ?? defaultCwd) : '',
+        reactionEnabled,
         safetyMode,
         ...(avatarDataUri && avatarDataUri.length <= 24_000 ? { avatarDataUri } : {}),
         ...(botOpenId ? { botOpenId } : {}),
@@ -474,12 +489,41 @@ export function AddBotWizard({
             </div>
 
             <div class="fab-field">
+              <label class="fab-label">{t.workspaceLabel}</label>
+              <select
+                class="fab-select"
+                value={workspaceId}
+                onChange={(e) => setWorkspaceId(e.currentTarget.value)}
+              >
+                <option value="">{t.followActiveWorkspace}</option>
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.project ? `${ws.project} / ` : ''}
+                    {ws.name}
+                    {ws.branch ? ` (${ws.branch})` : ''}
+                  </option>
+                ))}
+              </select>
+              <span class="fab-hint">
+                {selectedWorkspace
+                  ? `${t.workspacePath}: ${selectedWorkspace.path}`
+                  : t.followActiveWorkspaceHint}
+              </span>
+            </div>
+
+            <div class="fab-field">
               <label class="fab-label">{t.selectedAgent}</label>
               <select
                 class="fab-select"
                 value={agentId}
                 onChange={(e) => setAgentId(e.currentTarget.value)}
               >
+                <option value="">
+                  {t.followWorkspaceAgent}
+                  {selectedWorkspace?.defaultAgentId
+                    ? ` (${agents.find((a) => a.id === selectedWorkspace.defaultAgentId)?.displayName ?? selectedWorkspace.defaultAgentId})`
+                    : ''}
+                </option>
                 {agents.map((ag) => (
                   <option key={ag.id} value={ag.id} disabled={!ag.available}>
                     {ag.displayName}
@@ -487,6 +531,18 @@ export function AddBotWizard({
                   </option>
                 ))}
               </select>
+              <span class="fab-hint">{t.workspaceInheritHint}</span>
+            </div>
+
+            <div class="fab-field">
+              <label class="fab-label">{t.modelLabel}</label>
+              <input
+                class="fab-input"
+                value={model}
+                placeholder={t.modelPlaceholder}
+                onInput={(e) => setModel(e.currentTarget.value)}
+              />
+              <span class="fab-hint">{t.modelHint}</span>
             </div>
 
             <div class="fab-field">
@@ -497,6 +553,18 @@ export function AddBotWizard({
                 placeholder={t.systemPromptPlaceholder}
                 onInput={(e) => setSystemPrompt(e.currentTarget.value)}
               />
+              <span class="fab-hint">{t.systemPromptHint}</span>
+            </div>
+
+            <div class="fab-field">
+              <label class="fab-label">{t.contextDir}</label>
+              <input
+                class="fab-input"
+                value={contextDir}
+                placeholder={t.contextDirPlaceholder}
+                onInput={(e) => setContextDir(e.currentTarget.value)}
+              />
+              <span class="fab-hint">{t.contextDirHint}</span>
             </div>
 
             <div class="fab-field">
@@ -513,6 +581,12 @@ export function AddBotWizard({
             </div>
 
             <div class="fab-setting-list">
+              <CheckboxRow
+                checked={reactionEnabled}
+                onChange={setReactionEnabled}
+                label={t.reactionEnabled}
+                hint={t.reactionEnabledHint}
+              />
               <CheckboxRow
                 checked={enableNow}
                 onChange={setEnableNow}

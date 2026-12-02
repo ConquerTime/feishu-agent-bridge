@@ -1,11 +1,14 @@
-import type {
-  BotCreateInput,
-  BotTriggerRules,
-  BotUpdateInput,
-  FeishuDomain,
-  ReplyStyle,
-  SafetyMode,
-  TestConnectionInput
+import {
+  MAX_TASK_TIMEOUT_SEC,
+  MIN_TASK_TIMEOUT_SEC,
+  type BotCreateInput,
+  type BotTriggerRules,
+  type BotUpdateInput,
+  type FeishuDomain,
+  type ReplyFormat,
+  type ReplyStyle,
+  type SafetyMode,
+  type TestConnectionInput
 } from './types'
 
 export class ValidationError extends Error {
@@ -46,6 +49,20 @@ function optionalString(obj: Record<string, unknown>, key: string, maxLen = 1638
 function parseDomain(val: unknown): FeishuDomain {
   if (val === 'feishu' || val === 'lark') return val
   throw new ValidationError('Field "domain" must be "feishu" or "lark".')
+}
+
+function parseReplyFormat(val: unknown): ReplyFormat | undefined {
+  if (val === undefined) return undefined
+  if (val === 'card' || val === 'markdown' || val === 'text') return val
+  throw new ValidationError('Field "replyFormat" must be "card", "markdown", or "text".')
+}
+
+function parseBoolean(val: unknown, field: string): boolean | undefined {
+  if (val === undefined) return undefined
+  if (typeof val !== 'boolean') {
+    throw new ValidationError(`Field "${field}" must be boolean.`)
+  }
+  return val
 }
 
 function parseReplyStyle(val: unknown): ReplyStyle | undefined {
@@ -155,11 +172,20 @@ export function validateBotCreateInput(raw: unknown): BotCreateInput {
     systemPrompt: optionalString(raw, 'systemPrompt', 32_000) ?? '',
     agentId: optionalString(raw, 'agentId', 64)?.trim() ?? '',
     model: optionalString(raw, 'model', 128)?.trim() ?? '',
+    workspaceId: optionalString(raw, 'workspaceId', 512)?.trim() ?? '',
     cwd: optionalString(raw, 'cwd', 1024)?.trim() ?? '',
+    contextDir: optionalString(raw, 'contextDir', 1024)?.trim() ?? '',
     triggers: parsePartialTriggers(raw.triggers),
+    replyFormat: parseReplyFormat(raw.replyFormat),
+    reactionEnabled: parseBoolean(raw.reactionEnabled, 'reactionEnabled'),
     replyStyle: parseReplyStyle(raw.replyStyle),
     safetyMode: parseSafetyMode(raw.safetyMode),
-    timeoutSec: parseNumberRange(raw.timeoutSec, 'timeoutSec', 10, 600),
+    timeoutSec: parseNumberRange(
+      raw.timeoutSec,
+      'timeoutSec',
+      MIN_TASK_TIMEOUT_SEC,
+      MAX_TASK_TIMEOUT_SEC
+    ),
     maxConcurrency: parseNumberRange(raw.maxConcurrency, 'maxConcurrency', 1, 10),
     maxHistoryTurns: parseNumberRange(raw.maxHistoryTurns, 'maxHistoryTurns', 1, 50)
   }
@@ -187,13 +213,28 @@ export function validateBotUpdateInput(raw: unknown): BotUpdateInput {
     out.enabled = raw.enabled
   }
   if (raw.systemPrompt !== undefined) out.systemPrompt = optionalString(raw, 'systemPrompt', 32_000)
-  if (raw.agentId !== undefined) out.agentId = optionalString(raw, 'agentId', 64)?.trim()
+  if (raw.agentId !== undefined) out.agentId = optionalString(raw, 'agentId', 64)?.trim() ?? ''
   if (raw.model !== undefined) out.model = optionalString(raw, 'model', 128)?.trim()
+  if (raw.workspaceId !== undefined) {
+    out.workspaceId = optionalString(raw, 'workspaceId', 512)?.trim() ?? ''
+  }
   if (raw.cwd !== undefined) out.cwd = optionalString(raw, 'cwd', 1024)?.trim()
+  if (raw.contextDir !== undefined) out.contextDir = optionalString(raw, 'contextDir', 1024)?.trim()
   if (raw.triggers !== undefined) out.triggers = parsePartialTriggers(raw.triggers)
+  if (raw.replyFormat !== undefined) out.replyFormat = parseReplyFormat(raw.replyFormat)
+  if (raw.reactionEnabled !== undefined) {
+    out.reactionEnabled = parseBoolean(raw.reactionEnabled, 'reactionEnabled')
+  }
   if (raw.replyStyle !== undefined) out.replyStyle = parseReplyStyle(raw.replyStyle)
   if (raw.safetyMode !== undefined) out.safetyMode = parseSafetyMode(raw.safetyMode)
-  if (raw.timeoutSec !== undefined) out.timeoutSec = parseNumberRange(raw.timeoutSec, 'timeoutSec', 10, 600)
+  if (raw.timeoutSec !== undefined) {
+    out.timeoutSec = parseNumberRange(
+      raw.timeoutSec,
+      'timeoutSec',
+      MIN_TASK_TIMEOUT_SEC,
+      MAX_TASK_TIMEOUT_SEC
+    )
+  }
   if (raw.maxConcurrency !== undefined) {
     out.maxConcurrency = parseNumberRange(raw.maxConcurrency, 'maxConcurrency', 1, 10)
   }

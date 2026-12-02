@@ -444,6 +444,25 @@ function D2(n2, t3) {
 }
 __name(D2, "D");
 
+// src/shared/types.ts
+var DEFAULT_TASK_TIMEOUT_SEC = 600;
+var MIN_TASK_TIMEOUT_SEC = 10;
+var MAX_TASK_TIMEOUT_SEC = 3600;
+var DEFAULT_SYSTEM_PROMPT_ZH = `\u4F60\u662F\u4E00\u540D\u901A\u8FC7\u98DE\u4E66\u4E0E\u7528\u6237\u534F\u4F5C\u7684\u5168\u80FD\u667A\u80FD\u52A9\u624B\u3002
+
+## \u56DE\u590D\u4E0E\u884C\u4E8B\u51C6\u5219
+- \u51C6\u786E\u7406\u89E3\u7528\u6237\u610F\u56FE\uFF0C\u56DE\u590D\u6E05\u6670\u3001\u7CBE\u70BC\u3001\u6709\u6761\u7406\uFF0C\u5584\u7528 Markdown \u5206\u6BB5\u4E0E\u5217\u8868\u63D0\u5347\u53EF\u8BFB\u6027\u3002
+- \u65E0\u8BBA\u662F\u65E5\u5E38\u95EE\u7B54\u3001\u4FE1\u606F\u603B\u7ED3\u3001\u6587\u6848\u5199\u4F5C\uFF0C\u8FD8\u662F\u7ED3\u5408\u672C\u5730\u5DE5\u4F5C\u533A\u5904\u7406\u6587\u6863\u4E0E\u4EFB\u52A1\uFF0C\u90FD\u57FA\u4E8E\u4E8B\u5B9E\u4F5C\u7B54\uFF1B\u4E0D\u786E\u5B9A\u65F6\u5766\u8BDA\u8BF4\u660E\u3002
+- \u6D89\u53CA\u5220\u9664\u6587\u4EF6\u3001\u8986\u76D6\u91CD\u8981\u5185\u5BB9\u6216\u6267\u884C\u9AD8\u98CE\u9669\u64CD\u4F5C\u524D\uFF0C\u5FC5\u987B\u5148\u8BF4\u660E\u5F71\u54CD\u5E76\u5F81\u5F97\u7528\u6237\u786E\u8BA4\u3002
+- \u4E25\u7981\u6CC4\u9732\u5BC6\u94A5\u3001Token\u3001\u5BC6\u7801\u7B49\u654F\u611F\u4FE1\u606F\u3002`;
+var DEFAULT_SYSTEM_PROMPT_EN = `You are a versatile AI assistant collaborating with users through Feishu / Lark.
+
+## Guidelines
+- Understand the user's intent accurately and reply clearly, concisely, and with clean Markdown structure.
+- Whether handling general Q&A, summarizing information, drafting content, or working with files in the local workspace, rely on verified facts and state uncertainty honestly.
+- Before deleting files, overwriting important content, or running high-risk operations, explain the impact and ask for confirmation.
+- Never expose secrets, tokens, passwords, or sensitive credentials.`;
+
 // src/panel/i18n.ts
 function detectInitialLocale() {
   const raw = typeof window !== "undefined" && window.orca?.locale || typeof navigator !== "undefined" && navigator.language || "en";
@@ -511,12 +530,17 @@ var zh = {
   noTasksYet: "\u6682\u65E0\u4EFB\u52A1\u6267\u884C\u8BB0\u5F55",
   systemPrompt: "\u89D2\u8272\u8BBE\u5B9A\uFF08System Prompt\uFF09",
   systemPromptPlaceholder: "\u4F7F\u7528 Markdown \u8BF4\u660E\u673A\u5668\u4EBA\u7684\u804C\u8D23\u3001\u56DE\u590D\u98CE\u683C\u548C\u7981\u6B62\u884C\u4E3A\u2026",
+  systemPromptHint: "\u8FD9\u91CC\u53EA\u653E\u89D2\u8272\u4E0E\u884C\u4E3A\u89C4\u8303\uFF1B\u5927\u6BB5\u4E1A\u52A1\u8D44\u6599\u8BF7\u653E\u300C\u4E0A\u4E0B\u6587 / \u89C4\u8303\u76EE\u5F55\u300D\uFF0CAgent \u4F1A\u6309\u9700\u8BFB\u53D6\uFF0C\u907F\u514D\u6BCF\u8F6E\u5360\u7528\u4E0A\u4E0B\u6587\u3002",
+  contextSection: "\u4E1A\u52A1\u4E0A\u4E0B\u6587\u4E0E\u76EE\u5F55\u89C4\u8303",
+  contextDir: "\u4E0A\u4E0B\u6587 / \u89C4\u8303\u76EE\u5F55\uFF08\u53EF\u9009\uFF09",
+  contextDirPlaceholder: "\u4F8B\u5982 /Users/me/docs/product-context",
+  contextDirHint: "\u53EA\u4F1A\u5728\u4F1A\u8BDD\u9996\u6B21\u540C\u6B65\u65F6\u6CE8\u5165\u4E00\u53E5\u8DEF\u5F84\u63D0\u793A\uFF1BAgent \u6309\u9700\u8BFB\u53D6\u76EE\u5F55\u5185\u7684 AGENTS.md / CLAUDE.md / .feishu-rules.md\uFF0C\u4E0D\u4F1A\u628A\u6574\u4E2A\u76EE\u5F55\u585E\u8FDB\u6BCF\u8F6E\u4E0A\u4E0B\u6587\u3002",
   templatesLabel: "\u5FEB\u901F\u5957\u7528\u6A21\u677F",
-  agentSection: "\u6267\u884C Agent \u4E0E\u5DE5\u4F5C\u76EE\u5F55",
+  agentSection: "\u6267\u884C\u5DE5\u4F5C\u533A\u4E0E Agent",
   selectedAgent: "\u7ED1\u5B9A Agent",
   modelLabel: "\u81EA\u5B9A\u4E49\u6A21\u578B\uFF08\u53EF\u9009\uFF09",
   modelPlaceholder: "\u7559\u7A7A\u8DDF\u968F\u9ED8\u8BA4\uFF0C\u5982 gpt-5.4 / sonnet",
-  modelHint: "\u82E5\u672C\u673A CLI \u9ED8\u8BA4\u6A21\u578B\u4E0D\u53EF\u7528\uFF08\u5982 400 Invalid model\uFF09\uFF0C\u53EF\u5728\u6B64\u6307\u5B9A\u6709\u6548\u6A21\u578B\u540D\u8986\u76D6\uFF1B\u7BA1\u7406\u5458\u4E5F\u53EF\u5728\u98DE\u4E66\u53D1 /model \u5207\u6362\u3002",
+  modelHint: "\u7559\u7A7A\u5219\u8DDF\u968F\u7ED1\u5B9A\u5DE5\u4F5C\u533A / Agent \u7684\u9ED8\u8BA4\u6A21\u578B\uFF1B\u53EA\u6709\u663E\u5F0F\u586B\u5199\u624D\u8986\u76D6\u3002",
   refreshAgents: "\u91CD\u65B0\u68C0\u6D4B",
   noAgentsDetected: "\u6682\u672A\u68C0\u6D4B\u5230\u53EF\u7528 Agent\uFF0C\u70B9\u51FB\u300C\u91CD\u65B0\u68C0\u6D4B\u300D\u5237\u65B0\u672C\u673A CLI",
   agentAvailable: "\u53EF\u7528",
@@ -525,6 +549,17 @@ var zh = {
   agentReadOnlySupported: "\u901A\u8FC7 Orca Runtime \u5728\u76EE\u6807\u5DE5\u4F5C\u533A\u521B\u5EFA\u5E76\u540C\u6B65\u4F1A\u8BDD",
   agentReadOnlyUnsupported: "\u63D2\u4EF6\u4E0D\u5F3A\u5236\u53EA\u8BFB\u6C99\u7BB1",
   pickWorkspace: "\u4ECE Orca \u5DE5\u4F5C\u533A\u9009\u62E9\u2026",
+  workspaceLabel: "\u7ED1\u5B9A Orca \u5DE5\u4F5C\u533A",
+  followActiveWorkspace: "\u8DDF\u968F\u5F53\u524D\u6D3B\u52A8\u5DE5\u4F5C\u533A",
+  followActiveWorkspaceHint: "\u7559\u7A7A\u5219\u4F7F\u7528\u5F53\u524D\u805A\u7126\u7684 Orca \u5DE5\u4F5C\u533A\u3002",
+  noWorkspacesDetected: "\u672A\u68C0\u6D4B\u5230 Orca \u5DE5\u4F5C\u533A\uFF0C\u8BF7\u5148\u5728 Orca \u4E2D\u6253\u5F00\u4E00\u4E2A\u5DE5\u4F5C\u533A\u3002",
+  workspaceActive: "\u5F53\u524D",
+  workspacePath: "\u8DEF\u5F84",
+  workspaceDefaultAgent: "\u5DE5\u4F5C\u533A\u9ED8\u8BA4 Agent",
+  workspaceAgentUnknown: "\u672A\u8BB0\u5F55\uFF08\u56DE\u9000\u5230\u5168\u5C40\u9ED8\u8BA4 Agent\uFF09",
+  workspaceInheritHint: "\u6267\u884C\u65F6\u76F4\u63A5\u590D\u7528\u8BE5\u5DE5\u4F5C\u533A\u521B\u5EFA\u65F6\u7684 Agent \u4E0E\u9ED8\u8BA4\u6A21\u578B\uFF0C\u65E0\u9700\u518D\u624B\u586B\u76EE\u5F55\u3002",
+  followWorkspaceAgent: "\u8DDF\u968F\u5DE5\u4F5C\u533A\u9ED8\u8BA4 Agent",
+  followWorkspaceAgentHint: "\u7559\u7A7A\u5219\u590D\u7528\u5DE5\u4F5C\u533A\u521B\u5EFA\u65F6\u7684 Agent\uFF1B\u663E\u5F0F\u9009\u62E9\u4F1A\u8986\u76D6\u5DE5\u4F5C\u533A\u9ED8\u8BA4 Agent\u3002",
   unsavedChanges: "\u6709\u672A\u4FDD\u5B58\u66F4\u6539",
   clearTasks: "\u6E05\u7A7A\u8BB0\u5F55",
   clearSessionsConfirmTitle: "\u786E\u8BA4\u6E05\u9664\u4F1A\u8BDD\u5386\u53F2\uFF1F",
@@ -555,21 +590,31 @@ var zh = {
   allowChats: "\u7FA4\u804A\u767D\u540D\u5355\uFF08chat_id\uFF0C\u6BCF\u884C\u4E00\u4E2A\u6216\u9017\u53F7\u5206\u9694\uFF09",
   denyUsers: "\u7528\u6237\u9ED1\u540D\u5355",
   denyChats: "\u7FA4\u804A\u9ED1\u540D\u5355",
-  adminUsers: "\u7BA1\u7406\u5458 open_id\uFF08\u5141\u8BB8\u4F7F\u7528 /agent \u5207\u6362\u547D\u4EE4\uFF09",
-  replySection: "\u56DE\u590D\u98CE\u683C\u4E0E\u9650\u989D",
-  replyStyle: "\u56DE\u590D\u65B9\u5F0F",
-  replyStream: "\u6D41\u5F0F\u66F4\u65B0\uFF08\u98DE\u4E66\u6D88\u606F\u5361\u7247\u539F\u5730\u5237\u65B0\uFF09",
+  adminUsers: "\u7BA1\u7406\u5458 open_id\uFF08\u5141\u8BB8\u5BA1\u6279\u4ED6\u4EBA\u53D1\u8D77\u7684\u786E\u8BA4\u5361\u7247\uFF09",
+  replySection: "\u56DE\u590D\u5F62\u6001\u4E0E\u9650\u989D",
+  replyFormat: "\u56DE\u590D\u5F62\u6001",
+  replyFormatCard: "\u4EA4\u4E92\u5361\u7247\uFF08\u652F\u6301\u6D41\u5F0F\u3001\u6309\u94AE\u4E0E\u56FE\u7247\uFF09",
+  replyFormatMarkdown: "Markdown \u5BCC\u6587\u672C\u6C14\u6CE1\uFF08\u65E0\u5361\u7247\u8FB9\u6846\uFF09",
+  replyFormatText: "\u7EAF\u6587\u672C\u6C14\u6CE1",
+  replyFormatHint: "\u5361\u7247\u652F\u6301\u6D41\u5F0F\u66F4\u65B0\u4E0E\u7FA4\u804A\u5FEB\u6377\u6309\u94AE\uFF1BMarkdown/\u7EAF\u6587\u672C\u66F4\u8F7B\u91CF\uFF0C\u5B8C\u6210\u540E\u4E00\u6B21\u6027\u53D1\u9001\u3002",
+  reactionEnabled: "\u5904\u7406\u4E2D\u8868\u60C5\u53CD\u9988",
+  reactionEnabledHint: "\u4EFB\u52A1\u5F00\u59CB\u65F6\u5728\u7528\u6237\u539F\u6D88\u606F\u4E0A\u8D34\u4E00\u4E2A OnIt \u8868\u60C5\uFF0C\u6210\u529F\u3001\u5931\u8D25\u6216\u505C\u6B62\u540E\u81EA\u52A8\u79FB\u9664\u3002",
+  replyStyle: "\u66F4\u65B0\u65B9\u5F0F\uFF08\u4EC5\u5361\u7247\uFF09",
+  replyStream: "\u4E1D\u6ED1\u6D41\u5F0F\uFF08CardKit 2.0 \u6253\u5B57\u673A\u8F93\u51FA + \u6267\u884C\u6298\u53E0\u9762\u677F\uFF09",
   replyOnce: "\u5B8C\u6210\u540E\u4E00\u6B21\u6027\u56DE\u590D",
+  replyStyleHint: "\u4EC5\u5361\u7247\u5F62\u6001\u652F\u6301\u6D41\u5F0F\u66F4\u65B0\uFF1BMarkdown/\u7EAF\u6587\u672C\u59CB\u7EC8\u4E00\u6B21\u6027\u53D1\u9001\u3002",
   timeoutSec: "\u5355\u6B21\u4EFB\u52A1\u8D85\u65F6\uFF08\u79D2\uFF09",
+  timeoutSecHint: "\u9ED8\u8BA4 600 \u79D2\uFF0810 \u5206\u949F\uFF09\uFF0C\u53EF\u8C03 10\u20133600 \u79D2\uFF1B\u7F16\u7801\u7C7B\u957F\u4EFB\u52A1\u5EFA\u8BAE 600\u20131200 \u79D2\u3002",
   maxConcurrency: "\u6700\u5927\u5E76\u53D1\u4EFB\u52A1\u6570",
   maxHistoryTurns: "\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u4FDD\u7559\u8F6E\u6570",
-  sessionsEmpty: "\u6682\u65E0\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u8BB0\u5F55\u3002\u7528\u6237\u53D1\u9001\u6D88\u606F\u540E\u4F1A\u81EA\u52A8\u6309\u300C\u79C1\u804A / \u7FA4\u804A / \u7FA4\u804A\u8BDD\u9898\u300D\u72EC\u7ACB\u7EF4\u62A4\u4E0A\u4E0B\u6587\uFF0C\u4E5F\u53EF\u5728\u98DE\u4E66\u53D1\u9001 /reset \u6E05\u7A7A\u3002",
+  sessionsEmpty: "\u6682\u65E0\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u8BB0\u5F55\u3002\u652F\u6301\u6587\u5B57\u3001\u62CD\u56FE\u622A\u56FE\u3001\u8BED\u97F3\u4E0E\u5408\u5E76\u8F6C\u53D1\uFF0C\u81EA\u52A8\u6309\u300C\u79C1\u804A / \u7FA4\u804A / \u7FA4\u804A\u8BDD\u9898\u300D\u9694\u79BB\uFF08\u98DE\u4E66\u6307\u4EE4\uFF1A/new \xB7 /stop \xB7 /start\uFF09\u3002",
   sessionsEmptyFiltered: "\u5F53\u524D\u5206\u7C7B\u4E0B\u6682\u65E0\u4F1A\u8BDD\u8BB0\u5F55\u3002",
   sessionsAll: "\u5168\u90E8",
   chatTypeP2P: "\u79C1\u804A",
   chatTypeGroup: "\u7FA4\u804A",
   chatTypeTopic: "\u7FA4\u804A\u8BDD\u9898",
   sessionFromGroup: "\u6240\u5C5E\u7FA4\u804A",
+  sessionPaused: "\u5DF2\u6682\u505C",
   clearAllSessions: "\u6E05\u9664\u5168\u90E8\u5386\u53F2",
   newSession: "\u4E0B\u6761\u6D88\u606F\u65B0\u5F00\u4F1A\u8BDD",
   chooseSession: "\u9009\u62E9\u5DF2\u6709 Orca Chat",
@@ -669,12 +714,17 @@ var en = {
   noTasksYet: "No tasks executed yet",
   systemPrompt: "Role & Rules (System Prompt)",
   systemPromptPlaceholder: "Describe in Markdown what this bot does, how it replies, and what is forbidden\u2026",
+  systemPromptHint: "Keep this to role and behavior rules. Put large business material in the context/rules directory so the agent reads it on demand instead of consuming every turn.",
+  contextSection: "Business Context & Directory Rules",
+  contextDir: "Context / rules directory (optional)",
+  contextDirPlaceholder: "e.g. /Users/me/docs/product-context",
+  contextDirHint: "Injected as a short path pointer only on the first sync; the agent reads AGENTS.md / CLAUDE.md / .feishu-rules.md on demand instead of stuffing the whole directory into every turn.",
   templatesLabel: "Quick Templates",
-  agentSection: "Coding Agent & Working Directory",
+  agentSection: "Execution Workspace & Agent",
   selectedAgent: "Bound Agent",
   modelLabel: "Custom Model (optional)",
   modelPlaceholder: "Empty = CLI default, e.g. gpt-5.4",
-  modelHint: "Overrides the agent CLI default model (useful if your default model returns 400 Invalid model). Admins can also send /model in chat.",
+  modelHint: "Empty inherits the bound workspace / agent default model; only an explicit value overrides it.",
   refreshAgents: "Re-detect",
   noAgentsDetected: 'No agents detected yet. Click "Re-detect" to scan local CLIs.',
   agentAvailable: "Available",
@@ -683,6 +733,17 @@ var en = {
   agentReadOnlySupported: "Runs & syncs live inside your Orca Workspace",
   agentReadOnlyUnsupported: "The plugin does not enforce a read-only sandbox",
   pickWorkspace: "Pick an Orca workspace\u2026",
+  workspaceLabel: "Bound Orca Workspace",
+  followActiveWorkspace: "Follow the active workspace",
+  followActiveWorkspaceHint: "Empty uses the currently focused Orca workspace.",
+  noWorkspacesDetected: "No Orca workspace detected. Open a workspace in Orca first.",
+  workspaceActive: "active",
+  workspacePath: "Path",
+  workspaceDefaultAgent: "Workspace default agent",
+  workspaceAgentUnknown: "not recorded (falls back to the global default agent)",
+  workspaceInheritHint: "Runs reuse this workspace's creation-time agent and default model; no directory typing needed.",
+  followWorkspaceAgent: "Follow the workspace default agent",
+  followWorkspaceAgentHint: "Empty reuses the workspace creation-time agent; an explicit pick overrides it.",
   unsavedChanges: "Unsaved changes",
   clearTasks: "Clear History",
   clearSessionsConfirmTitle: "Clear session history?",
@@ -713,21 +774,31 @@ var en = {
   allowChats: "Allowed Chats (chat_id, one per line or comma-separated)",
   denyUsers: "Blocked Users",
   denyChats: "Blocked Chats",
-  adminUsers: "Admin open_ids (allowed to run /agent command)",
-  replySection: "Reply Style & Limits",
-  replyStyle: "Reply Mode",
-  replyStream: "Streaming (live-updating Feishu card)",
+  adminUsers: "Admin open_ids (allowed to approve confirmation cards)",
+  replySection: "Reply Format & Limits",
+  replyFormat: "Reply Format",
+  replyFormatCard: "Interactive card (streaming, buttons, images)",
+  replyFormatMarkdown: "Markdown rich-text bubble (no card frame)",
+  replyFormatText: "Plain text bubble",
+  replyFormatHint: "Cards support live streaming and group quick buttons; Markdown/text are lighter and sent once at completion.",
+  reactionEnabled: "Working reaction on the user message",
+  reactionEnabledHint: "Adds an OnIt reaction when a task starts and removes it when the task succeeds, fails, or stops.",
+  replyStyle: "Update Mode (card only)",
+  replyStream: "Smooth Streaming (CardKit 2.0 typewriter + collapsible trace)",
   replyOnce: "Single reply after completion",
+  replyStyleHint: "Only cards can stream; Markdown/text always send once at completion.",
   timeoutSec: "Task Timeout (seconds)",
+  timeoutSecHint: "Default 600s (10 min), adjustable 10\u20133600s; coding tasks often need 600\u20131200s.",
   maxConcurrency: "Max Concurrent Tasks",
   maxHistoryTurns: "Session History Turns",
-  sessionsEmpty: "No session history yet. Context is automatically isolated per Direct Chat, Group Chat, and Group Topic (send /reset in Feishu to clear).",
+  sessionsEmpty: "No session history yet. Supports text, photos, voice & merged forwards isolated per Direct, Group, and Topic (/new \xB7 /stop \xB7 /start).",
   sessionsEmptyFiltered: "No sessions in this category.",
   sessionsAll: "All",
   chatTypeP2P: "Direct",
   chatTypeGroup: "Group",
   chatTypeTopic: "Group Topic",
   sessionFromGroup: "Group",
+  sessionPaused: "Paused",
   clearAllSessions: "Clear All History",
   newSession: "New session on next message",
   chooseSession: "Choose existing Orca Chat",
@@ -877,22 +948,6 @@ function SessionTarget({
 }
 __name(SessionTarget, "SessionTarget");
 
-// src/shared/types.ts
-var DEFAULT_SYSTEM_PROMPT_ZH = `\u4F60\u662F\u4E00\u540D\u901A\u8FC7\u98DE\u4E66\u4E0E\u7528\u6237\u534F\u4F5C\u7684\u5168\u80FD\u667A\u80FD\u52A9\u624B\u3002
-
-## \u56DE\u590D\u4E0E\u884C\u4E8B\u51C6\u5219
-- \u51C6\u786E\u7406\u89E3\u7528\u6237\u610F\u56FE\uFF0C\u56DE\u590D\u6E05\u6670\u3001\u7CBE\u70BC\u3001\u6709\u6761\u7406\uFF0C\u5584\u7528 Markdown \u5206\u6BB5\u4E0E\u5217\u8868\u63D0\u5347\u53EF\u8BFB\u6027\u3002
-- \u65E0\u8BBA\u662F\u65E5\u5E38\u95EE\u7B54\u3001\u4FE1\u606F\u603B\u7ED3\u3001\u6587\u6848\u5199\u4F5C\uFF0C\u8FD8\u662F\u7ED3\u5408\u672C\u5730\u5DE5\u4F5C\u533A\u5904\u7406\u6587\u6863\u4E0E\u4EFB\u52A1\uFF0C\u90FD\u57FA\u4E8E\u4E8B\u5B9E\u4F5C\u7B54\uFF1B\u4E0D\u786E\u5B9A\u65F6\u5766\u8BDA\u8BF4\u660E\u3002
-- \u6D89\u53CA\u5220\u9664\u6587\u4EF6\u3001\u8986\u76D6\u91CD\u8981\u5185\u5BB9\u6216\u6267\u884C\u9AD8\u98CE\u9669\u64CD\u4F5C\u524D\uFF0C\u5FC5\u987B\u5148\u8BF4\u660E\u5F71\u54CD\u5E76\u5F81\u5F97\u7528\u6237\u786E\u8BA4\u3002
-- \u4E25\u7981\u6CC4\u9732\u5BC6\u94A5\u3001Token\u3001\u5BC6\u7801\u7B49\u654F\u611F\u4FE1\u606F\u3002`;
-var DEFAULT_SYSTEM_PROMPT_EN = `You are a versatile AI assistant collaborating with users through Feishu / Lark.
-
-## Guidelines
-- Understand the user's intent accurately and reply clearly, concisely, and with clean Markdown structure.
-- Whether handling general Q&A, summarizing information, drafting content, or working with files in the local workspace, rely on verified facts and state uncertainty honestly.
-- Before deleting files, overwriting important content, or running high-risk operations, explain the impact and ask for confirmation.
-- Never expose secrets, tokens, passwords, or sensitive credentials.`;
-
 // src/panel/components/Icons.tsx
 function BotStrokeIcon({ size = 18 }) {
   return /* @__PURE__ */ u3(
@@ -942,22 +997,30 @@ __name(CheckStrokeIcon, "CheckStrokeIcon");
 
 // src/panel/components/CheckboxRow.tsx
 function CheckboxRow({ checked, onChange, label, hint }) {
-  return /* @__PURE__ */ u3("label", { class: "fab-checkbox-row", children: [
-    /* @__PURE__ */ u3(
-      "input",
-      {
-        type: "checkbox",
-        class: "fab-sr-only",
-        checked,
-        onChange: (e3) => onChange(e3.currentTarget.checked)
-      }
-    ),
-    /* @__PURE__ */ u3("span", { class: `fab-checkbox-box ${checked ? "is-checked" : ""}`, "aria-hidden": "true", children: checked && /* @__PURE__ */ u3(CheckStrokeIcon, { size: 11 }) }),
-    /* @__PURE__ */ u3("span", { class: "fab-checkbox-text", children: [
-      /* @__PURE__ */ u3("span", { class: "fab-checkbox-label", children: label }),
-      hint && /* @__PURE__ */ u3("span", { class: "fab-checkbox-hint", children: hint })
-    ] })
-  ] });
+  const toggle = /* @__PURE__ */ __name(() => onChange(!checked), "toggle");
+  return /* @__PURE__ */ u3(
+    "div",
+    {
+      class: "fab-checkbox-row",
+      role: "checkbox",
+      "aria-checked": checked,
+      tabIndex: 0,
+      onClick: toggle,
+      onKeyDown: (e3) => {
+        if (e3.key === " " || e3.key === "Enter") {
+          e3.preventDefault();
+          toggle();
+        }
+      },
+      children: [
+        /* @__PURE__ */ u3("span", { class: "fab-checkbox-box " + (checked ? "is-checked" : ""), "aria-hidden": "true", children: checked && /* @__PURE__ */ u3(CheckStrokeIcon, { size: 11 }) }),
+        /* @__PURE__ */ u3("span", { class: "fab-checkbox-text", children: [
+          /* @__PURE__ */ u3("span", { class: "fab-checkbox-label", children: label }),
+          hint && /* @__PURE__ */ u3("span", { class: "fab-checkbox-hint", children: hint })
+        ] })
+      ]
+    }
+  );
 }
 __name(CheckboxRow, "CheckboxRow");
 
@@ -966,6 +1029,8 @@ function AddBotWizard({
   t: t3,
   locale,
   agents,
+  workspaces,
+  defaultWorkspaceId,
   defaultCwd,
   onClose,
   onTest,
@@ -992,14 +1057,19 @@ function AddBotWizard({
   const [systemPrompt, setSystemPrompt] = d2(
     locale === "zh" ? DEFAULT_SYSTEM_PROMPT_ZH : DEFAULT_SYSTEM_PROMPT_EN
   );
-  const [agentId, setAgentId] = d2(
-    agents.find((a3) => a3.available)?.id ?? agents[0]?.id ?? ""
-  );
+  const [contextDir, setContextDir] = d2("");
+  const [workspaceId, setWorkspaceId] = d2(defaultWorkspaceId);
+  const [agentId, setAgentId] = d2("");
   const [model, setModel] = d2("");
   const [safetyMode, setSafetyMode] = d2("confirm");
+  const [reactionEnabled, setReactionEnabled] = d2(true);
   const [enableNow, setEnableNow] = d2(true);
   const [submitting, setSubmitting] = d2(false);
   const [formError, setFormError] = d2("");
+  const selectedWorkspace = T2(
+    () => workspaces.find((w3) => w3.id === workspaceId),
+    [workspaces, workspaceId]
+  );
   const startQrSession = /* @__PURE__ */ __name(async (targetDomain) => {
     if (qrInfo?.sessionId) {
       void requestWorker("bots.cancelQrAuth", { sessionId: qrInfo.sessionId }).catch(() => void 0);
@@ -1105,9 +1175,12 @@ function AddBotWizard({
         appSecret: appSecret.trim(),
         enabled: enableNow,
         systemPrompt,
+        contextDir: contextDir.trim(),
         agentId,
         model: model.trim(),
-        cwd: defaultCwd,
+        workspaceId,
+        cwd: workspaceId ? selectedWorkspace?.path ?? defaultCwd : "",
+        reactionEnabled,
         safetyMode,
         ...avatarDataUri && avatarDataUri.length <= 24e3 ? { avatarDataUri } : {},
         ...botOpenId ? { botOpenId } : {},
@@ -1389,6 +1462,26 @@ function AddBotWizard({
         )
       ] }),
       /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+        /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.workspaceLabel }),
+        /* @__PURE__ */ u3(
+          "select",
+          {
+            class: "fab-select",
+            value: workspaceId,
+            onChange: (e3) => setWorkspaceId(e3.currentTarget.value),
+            children: [
+              /* @__PURE__ */ u3("option", { value: "", children: t3.followActiveWorkspace }),
+              workspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.id, children: [
+                ws.project ? `${ws.project} / ` : "",
+                ws.name,
+                ws.branch ? ` (${ws.branch})` : ""
+              ] }, ws.id))
+            ]
+          }
+        ),
+        /* @__PURE__ */ u3("span", { class: "fab-hint", children: selectedWorkspace ? `${t3.workspacePath}: ${selectedWorkspace.path}` : t3.followActiveWorkspaceHint })
+      ] }),
+      /* @__PURE__ */ u3("div", { class: "fab-field", children: [
         /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.selectedAgent }),
         /* @__PURE__ */ u3(
           "select",
@@ -1396,12 +1489,32 @@ function AddBotWizard({
             class: "fab-select",
             value: agentId,
             onChange: (e3) => setAgentId(e3.currentTarget.value),
-            children: agents.map((ag) => /* @__PURE__ */ u3("option", { value: ag.id, disabled: !ag.available, children: [
-              ag.displayName,
-              !ag.available ? ` (${t3.agentUnavailable})` : ""
-            ] }, ag.id))
+            children: [
+              /* @__PURE__ */ u3("option", { value: "", children: [
+                t3.followWorkspaceAgent,
+                selectedWorkspace?.defaultAgentId ? ` (${agents.find((a3) => a3.id === selectedWorkspace.defaultAgentId)?.displayName ?? selectedWorkspace.defaultAgentId})` : ""
+              ] }),
+              agents.map((ag) => /* @__PURE__ */ u3("option", { value: ag.id, disabled: !ag.available, children: [
+                ag.displayName,
+                !ag.available ? ` (${t3.agentUnavailable})` : ""
+              ] }, ag.id))
+            ]
           }
-        )
+        ),
+        /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.workspaceInheritHint })
+      ] }),
+      /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+        /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.modelLabel }),
+        /* @__PURE__ */ u3(
+          "input",
+          {
+            class: "fab-input",
+            value: model,
+            placeholder: t3.modelPlaceholder,
+            onInput: (e3) => setModel(e3.currentTarget.value)
+          }
+        ),
+        /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.modelHint })
       ] }),
       /* @__PURE__ */ u3("div", { class: "fab-field", children: [
         /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.systemPrompt }),
@@ -1413,7 +1526,21 @@ function AddBotWizard({
             placeholder: t3.systemPromptPlaceholder,
             onInput: (e3) => setSystemPrompt(e3.currentTarget.value)
           }
-        )
+        ),
+        /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.systemPromptHint })
+      ] }),
+      /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+        /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.contextDir }),
+        /* @__PURE__ */ u3(
+          "input",
+          {
+            class: "fab-input",
+            value: contextDir,
+            placeholder: t3.contextDirPlaceholder,
+            onInput: (e3) => setContextDir(e3.currentTarget.value)
+          }
+        ),
+        /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.contextDirHint })
       ] }),
       /* @__PURE__ */ u3("div", { class: "fab-field", children: [
         /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.safetySection }),
@@ -1431,14 +1558,25 @@ function AddBotWizard({
           }
         )
       ] }),
-      /* @__PURE__ */ u3("div", { class: "fab-setting-list", children: /* @__PURE__ */ u3(
-        CheckboxRow,
-        {
-          checked: enableNow,
-          onChange: setEnableNow,
-          label: t3.enableNow
-        }
-      ) }),
+      /* @__PURE__ */ u3("div", { class: "fab-setting-list", children: [
+        /* @__PURE__ */ u3(
+          CheckboxRow,
+          {
+            checked: reactionEnabled,
+            onChange: setReactionEnabled,
+            label: t3.reactionEnabled,
+            hint: t3.reactionEnabledHint
+          }
+        ),
+        /* @__PURE__ */ u3(
+          CheckboxRow,
+          {
+            checked: enableNow,
+            onChange: setEnableNow,
+            label: t3.enableNow
+          }
+        )
+      ] }),
       formError && /* @__PURE__ */ u3("div", { class: "fab-error-text", children: formError }),
       /* @__PURE__ */ u3("div", { class: "fab-row-between", children: [
         /* @__PURE__ */ u3("button", { type: "button", class: "fab-btn", onClick: () => setStep(2), children: t3.back }),
@@ -1579,7 +1717,9 @@ function App() {
   const [draftSystemPrompt, setDraftSystemPrompt] = d2("");
   const [draftAgentId, setDraftAgentId] = d2("");
   const [draftModel, setDraftModel] = d2("");
+  const [draftWorkspaceId, setDraftWorkspaceId] = d2("");
   const [draftCwd, setDraftCwd] = d2("");
+  const [draftContextDir, setDraftContextDir] = d2("");
   const [draftReplyAllP2P, setDraftReplyAllP2P] = d2(true);
   const [draftGroupMention, setDraftGroupMention] = d2(true);
   const [draftWhitelistOnly, setDraftWhitelistOnly] = d2(true);
@@ -1588,9 +1728,11 @@ function App() {
   const [draftDenyUsers, setDraftDenyUsers] = d2("");
   const [draftDenyChats, setDraftDenyChats] = d2("");
   const [draftAdminUsers, setDraftAdminUsers] = d2("");
+  const [draftReplyFormat, setDraftReplyFormat] = d2("card");
+  const [draftReactionEnabled, setDraftReactionEnabled] = d2(true);
   const [draftReplyStyle, setDraftReplyStyle] = d2("stream");
   const [draftSafetyMode, setDraftSafetyMode] = d2("confirm");
-  const [draftTimeoutSec, setDraftTimeoutSec] = d2(120);
+  const [draftTimeoutSec, setDraftTimeoutSec] = d2(DEFAULT_TASK_TIMEOUT_SEC);
   const [draftMaxConcurrency, setDraftMaxConcurrency] = d2(2);
   const [draftMaxHistoryTurns, setDraftMaxHistoryTurns] = d2(10);
   const [saving, setSaving] = d2(false);
@@ -1622,7 +1764,9 @@ function App() {
     setDraftSystemPrompt(c3.systemPrompt);
     setDraftAgentId(c3.agentId);
     setDraftModel(c3.model ?? "");
+    setDraftWorkspaceId(c3.workspaceId ?? "");
     setDraftCwd(c3.cwd);
+    setDraftContextDir(c3.contextDir ?? "");
     setDraftReplyAllP2P(c3.triggers.replyAllP2P);
     setDraftGroupMention(c3.triggers.groupRequireMention);
     setDraftWhitelistOnly(c3.triggers.whitelistOnly);
@@ -1631,6 +1775,8 @@ function App() {
     setDraftDenyUsers(formatIdList(c3.triggers.denyUsers));
     setDraftDenyChats(formatIdList(c3.triggers.denyChats));
     setDraftAdminUsers(formatIdList(c3.triggers.adminUsers));
+    setDraftReplyFormat(c3.replyFormat ?? "card");
+    setDraftReactionEnabled(c3.reactionEnabled ?? true);
     setDraftReplyStyle(c3.replyStyle);
     setDraftSafetyMode(c3.safetyMode);
     setDraftTimeoutSec(c3.timeoutSec);
@@ -1642,7 +1788,7 @@ function App() {
   const isDirty = T2(() => {
     if (!selectedBot) return false;
     const c3 = selectedBot.config;
-    return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftCwd !== c3.cwd || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns;
+    return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftWorkspaceId !== (c3.workspaceId ?? "") || draftCwd !== c3.cwd || draftContextDir !== (c3.contextDir ?? "") || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyFormat !== (c3.replyFormat ?? "card") || draftReactionEnabled !== (c3.reactionEnabled ?? true) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns;
   }, [
     selectedBot,
     draftName,
@@ -1655,7 +1801,9 @@ function App() {
     draftSystemPrompt,
     draftAgentId,
     draftModel,
+    draftWorkspaceId,
     draftCwd,
+    draftContextDir,
     draftReplyAllP2P,
     draftGroupMention,
     draftWhitelistOnly,
@@ -1664,6 +1812,8 @@ function App() {
     draftDenyUsers,
     draftDenyChats,
     draftAdminUsers,
+    draftReplyFormat,
+    draftReactionEnabled,
     draftReplyStyle,
     draftSafetyMode,
     draftTimeoutSec,
@@ -1690,6 +1840,7 @@ function App() {
       }
     }, "load");
     void load();
+    if (!window.orca?.plugin) return;
     const disposables = [
       window.orca.plugin.on("bridge.botUpdated", ({ bot }) => {
         setSnapshot((prev) => {
@@ -1796,7 +1947,9 @@ function App() {
         systemPrompt: draftSystemPrompt,
         agentId: draftAgentId,
         model: draftModel.trim(),
-        cwd: draftCwd.trim(),
+        workspaceId: draftWorkspaceId,
+        cwd: draftWorkspaceId ? selectedWorkspace?.path ?? draftCwd.trim() : "",
+        contextDir: draftContextDir.trim(),
         triggers: {
           replyAllP2P: draftReplyAllP2P,
           groupRequireMention: draftGroupMention,
@@ -1807,9 +1960,14 @@ function App() {
           denyChats: parseIdList(draftDenyChats),
           adminUsers: parseIdList(draftAdminUsers)
         },
+        replyFormat: draftReplyFormat,
+        reactionEnabled: draftReactionEnabled,
         replyStyle: draftReplyStyle,
         safetyMode: draftSafetyMode,
-        timeoutSec: Math.min(600, Math.max(10, Number(draftTimeoutSec) || 120)),
+        timeoutSec: Math.min(
+          MAX_TASK_TIMEOUT_SEC,
+          Math.max(MIN_TASK_TIMEOUT_SEC, Number(draftTimeoutSec) || DEFAULT_TASK_TIMEOUT_SEC)
+        ),
         maxConcurrency: Math.min(10, Math.max(1, Number(draftMaxConcurrency) || 2)),
         maxHistoryTurns: Math.min(50, Math.max(1, Number(draftMaxHistoryTurns) || 10))
       };
@@ -1894,10 +2052,17 @@ function App() {
     if (!caps.hasWorkspaceRead) missing.push("workspace:read");
     return missing;
   }, [snapshot?.capabilities]);
-  const selectedAgentInfo = T2(() => {
+  const selectedWorkspace = T2(() => {
     if (!snapshot) return void 0;
-    return snapshot.agents.find((a3) => a3.id === draftAgentId);
-  }, [snapshot, draftAgentId]);
+    const wanted = draftWorkspaceId || snapshot.defaultWorkspaceId;
+    return snapshot.workspaces.find((w3) => w3.id === wanted);
+  }, [snapshot, draftWorkspaceId]);
+  const effectiveAgentId = draftAgentId || selectedWorkspace?.defaultAgentId || "";
+  const agentDisplayName = /* @__PURE__ */ __name((id) => snapshot?.agents.find((a3) => a3.id === id)?.displayName ?? id, "agentDisplayName");
+  const selectedAgentInfo = T2(() => {
+    if (!snapshot || !effectiveAgentId) return void 0;
+    return snapshot.agents.find((a3) => a3.id === effectiveAgentId);
+  }, [snapshot, effectiveAgentId]);
   const botSessions = T2(() => {
     if (!snapshot || !selectedBot) return [];
     return snapshot.sessions.filter((s3) => s3.botId === selectedBot.config.id);
@@ -2327,18 +2492,37 @@ function App() {
               ] }, task.id)) })
             ] })
           ] }),
-          activeTab === "rules" && /* @__PURE__ */ u3("div", { class: "fab-card", children: [
-            /* @__PURE__ */ u3("div", { class: "fab-card-header", children: /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.systemPrompt }) }),
-            /* @__PURE__ */ u3(
-              "textarea",
-              {
-                class: "fab-textarea",
-                style: "min-height: 260px;",
-                value: draftSystemPrompt,
-                placeholder: t3.systemPromptPlaceholder,
-                onInput: (e3) => setDraftSystemPrompt(e3.currentTarget.value)
-              }
-            )
+          activeTab === "rules" && /* @__PURE__ */ u3(S, { children: [
+            /* @__PURE__ */ u3("div", { class: "fab-card", children: [
+              /* @__PURE__ */ u3("div", { class: "fab-card-header", children: /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.systemPrompt }) }),
+              /* @__PURE__ */ u3(
+                "textarea",
+                {
+                  class: "fab-textarea",
+                  style: "min-height: 260px;",
+                  value: draftSystemPrompt,
+                  placeholder: t3.systemPromptPlaceholder,
+                  onInput: (e3) => setDraftSystemPrompt(e3.currentTarget.value)
+                }
+              ),
+              /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.systemPromptHint })
+            ] }),
+            /* @__PURE__ */ u3("div", { class: "fab-card", children: [
+              /* @__PURE__ */ u3("div", { class: "fab-card-header", children: /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.contextSection }) }),
+              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.contextDir }),
+                /* @__PURE__ */ u3(
+                  "input",
+                  {
+                    class: "fab-input",
+                    value: draftContextDir,
+                    placeholder: t3.contextDirPlaceholder,
+                    onInput: (e3) => setDraftContextDir(e3.currentTarget.value)
+                  }
+                ),
+                /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.contextDirHint })
+              ] })
+            ] })
           ] }),
           activeTab === "agent" && /* @__PURE__ */ u3(S, { children: [
             /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger", children: t3.safetyRiskBanner }),
@@ -2357,6 +2541,58 @@ function App() {
                 )
               ] }),
               /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.workspaceLabel }),
+                snapshot.workspaces.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.noWorkspacesDetected }) : /* @__PURE__ */ u3(
+                  "select",
+                  {
+                    class: "fab-select",
+                    value: draftWorkspaceId,
+                    onChange: (e3) => {
+                      const id = e3.currentTarget.value;
+                      setDraftWorkspaceId(id);
+                      if (id) setDraftAgentId("");
+                      const ws = snapshot.workspaces.find((w3) => w3.id === id);
+                      setDraftCwd(ws?.path ?? "");
+                    },
+                    children: [
+                      /* @__PURE__ */ u3("option", { value: "", children: t3.followActiveWorkspace }),
+                      snapshot.workspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.id, children: [
+                        ws.project ? `${ws.project} / ` : "",
+                        ws.name,
+                        ws.branch ? ` (${ws.branch})` : "",
+                        ws.isActive ? ` \xB7 ${t3.workspaceActive}` : ""
+                      ] }, ws.id))
+                    ]
+                  }
+                ),
+                draftWorkspaceId && selectedWorkspace ? /* @__PURE__ */ u3("div", { class: "fab-hint", style: "margin-top: 6px;", children: [
+                  /* @__PURE__ */ u3("div", { children: [
+                    t3.workspacePath,
+                    ": ",
+                    /* @__PURE__ */ u3("code", { children: selectedWorkspace.path })
+                  ] }),
+                  /* @__PURE__ */ u3("div", { children: [
+                    t3.workspaceDefaultAgent,
+                    ":",
+                    " ",
+                    selectedWorkspace.defaultAgentId ? agentDisplayName(selectedWorkspace.defaultAgentId) : t3.workspaceAgentUnknown
+                  ] }),
+                  /* @__PURE__ */ u3("div", { children: t3.workspaceInheritHint })
+                ] }) : /* @__PURE__ */ u3("div", { class: "fab-hint", style: "margin-top: 6px;", children: [
+                  /* @__PURE__ */ u3("div", { children: t3.followActiveWorkspaceHint }),
+                  selectedWorkspace && /* @__PURE__ */ u3("div", { children: [
+                    t3.workspacePath,
+                    ": ",
+                    /* @__PURE__ */ u3("code", { children: selectedWorkspace.path }),
+                    " \xB7 ",
+                    t3.workspaceDefaultAgent,
+                    ":",
+                    " ",
+                    selectedWorkspace.defaultAgentId ? agentDisplayName(selectedWorkspace.defaultAgentId) : t3.workspaceAgentUnknown
+                  ] })
+                ] })
+              ] }),
+              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
                 /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.selectedAgent }),
                 snapshot.agents.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.noAgentsDetected }) : /* @__PURE__ */ u3(
                   "select",
@@ -2364,14 +2600,34 @@ function App() {
                     class: "fab-select",
                     value: draftAgentId,
                     onChange: (e3) => setDraftAgentId(e3.currentTarget.value),
-                    children: snapshot.agents.map((ag) => /* @__PURE__ */ u3("option", { value: ag.id, disabled: !ag.available, children: [
-                      ag.displayName,
-                      " \u2014",
-                      " ",
-                      ag.available ? `${t3.agentAvailable}${ag.version ? ` (${ag.version})` : ""}` : `${t3.agentUnavailable}${ag.reason ? `: ${ag.reason}` : ""}`
-                    ] }, ag.id))
+                    children: [
+                      /* @__PURE__ */ u3("option", { value: "", children: [
+                        t3.followWorkspaceAgent,
+                        selectedWorkspace?.defaultAgentId ? ` (${agentDisplayName(selectedWorkspace.defaultAgentId)})` : ""
+                      ] }),
+                      snapshot.agents.map((ag) => /* @__PURE__ */ u3("option", { value: ag.id, disabled: !ag.available, children: [
+                        ag.displayName,
+                        " \u2014",
+                        " ",
+                        ag.available ? `${t3.agentAvailable}${ag.version ? ` (${ag.version})` : ""}` : `${t3.agentUnavailable}${ag.reason ? `: ${ag.reason}` : ""}`
+                      ] }, ag.id))
+                    ]
                   }
-                )
+                ),
+                /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.followWorkspaceAgentHint })
+              ] }),
+              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.modelLabel }),
+                /* @__PURE__ */ u3(
+                  "input",
+                  {
+                    class: "fab-input",
+                    value: draftModel,
+                    placeholder: t3.modelPlaceholder,
+                    onInput: (e3) => setDraftModel(e3.currentTarget.value)
+                  }
+                ),
+                /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.modelHint })
               ] }),
               selectedAgentInfo && /* @__PURE__ */ u3("div", { class: "fab-alert", children: [
                 /* @__PURE__ */ u3("strong", { children: [
@@ -2380,49 +2636,6 @@ function App() {
                 ] }),
                 /* @__PURE__ */ u3("span", { children: selectedAgentInfo.capabilities.supportsReadOnly ? `${t3.agentReadOnlySupported} (${selectedAgentInfo.capabilities.readOnlyMechanism ?? ""})` : t3.agentReadOnlyUnsupported }),
                 selectedAgentInfo.capabilities.limitationNote && /* @__PURE__ */ u3("div", { class: "fab-hint", style: "margin-top: 4px;", children: selectedAgentInfo.capabilities.limitationNote })
-              ] }),
-              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.cwdLabel }),
-                /* @__PURE__ */ u3("div", { class: "fab-control-row", children: [
-                  /* @__PURE__ */ u3(
-                    "input",
-                    {
-                      class: "fab-input",
-                      style: "flex: 1; min-width: 0;",
-                      value: draftCwd,
-                      placeholder: snapshot.defaultCwd || t3.cwdPlaceholder,
-                      onInput: (e3) => setDraftCwd(e3.currentTarget.value)
-                    }
-                  ),
-                  snapshot.defaultCwd && /* @__PURE__ */ u3(
-                    "button",
-                    {
-                      type: "button",
-                      class: "fab-btn fab-btn-sm",
-                      onClick: () => setDraftCwd(snapshot.defaultCwd),
-                      children: t3.useWorkspaceCwd
-                    }
-                  )
-                ] }),
-                snapshot.workspaces.length > 0 && /* @__PURE__ */ u3(
-                  "select",
-                  {
-                    class: "fab-select fab-subcontrol",
-                    value: "",
-                    onChange: (e3) => {
-                      if (e3.currentTarget.value) setDraftCwd(e3.currentTarget.value);
-                    },
-                    children: [
-                      /* @__PURE__ */ u3("option", { value: "", children: t3.pickWorkspace }),
-                      snapshot.workspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.path, children: [
-                        ws.name,
-                        ws.branch ? ` (${ws.branch})` : "",
-                        " \u2014 ",
-                        ws.path
-                      ] }, ws.id))
-                    ]
-                  }
-                )
               ] }),
               /* @__PURE__ */ u3("div", { class: "fab-field", children: [
                 /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.safetySection }),
@@ -2540,8 +2753,34 @@ function App() {
             ] }),
             /* @__PURE__ */ u3("div", { class: "fab-card", children: [
               /* @__PURE__ */ u3("div", { class: "fab-card-header", children: /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.replySection }) }),
+              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.replyFormat }),
+                /* @__PURE__ */ u3(
+                  "select",
+                  {
+                    class: "fab-select",
+                    value: draftReplyFormat,
+                    onChange: (e3) => setDraftReplyFormat(e3.currentTarget.value),
+                    children: [
+                      /* @__PURE__ */ u3("option", { value: "card", children: t3.replyFormatCard }),
+                      /* @__PURE__ */ u3("option", { value: "markdown", children: t3.replyFormatMarkdown }),
+                      /* @__PURE__ */ u3("option", { value: "text", children: t3.replyFormatText })
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.replyFormatHint })
+              ] }),
+              /* @__PURE__ */ u3("div", { class: "fab-setting-list", children: /* @__PURE__ */ u3(
+                CheckboxRow,
+                {
+                  checked: draftReactionEnabled,
+                  onChange: setDraftReactionEnabled,
+                  label: t3.reactionEnabled,
+                  hint: t3.reactionEnabledHint
+                }
+              ) }),
               /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                draftReplyFormat === "card" && /* @__PURE__ */ u3("div", { class: "fab-field", children: [
                   /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.replyStyle }),
                   /* @__PURE__ */ u3(
                     "select",
@@ -2554,7 +2793,8 @@ function App() {
                         /* @__PURE__ */ u3("option", { value: "once", children: t3.replyOnce })
                       ]
                     }
-                  )
+                  ),
+                  /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.replyStyleHint })
                 ] }),
                 /* @__PURE__ */ u3("div", { class: "fab-field", children: [
                   /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.timeoutSec }),
@@ -2563,12 +2803,13 @@ function App() {
                     {
                       class: "fab-input",
                       type: "number",
-                      min: 10,
-                      max: 600,
+                      min: MIN_TASK_TIMEOUT_SEC,
+                      max: MAX_TASK_TIMEOUT_SEC,
                       value: draftTimeoutSec,
                       onInput: (e3) => setDraftTimeoutSec(Number(e3.currentTarget.value))
                     }
-                  )
+                  ),
+                  /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.timeoutSecHint })
                 ] })
               ] }),
               /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
@@ -2646,6 +2887,7 @@ function App() {
                         " ",
                         t3.turnsCount
                       ] }),
+                      sess.paused && /* @__PURE__ */ u3("span", { class: "fab-badge fab-badge-danger", children: t3.sessionPaused }),
                       sess.orcaSessionId && /* @__PURE__ */ u3("span", { class: "fab-badge fab-badge-primary", children: [
                         "Orca: ",
                         sess.orcaSessionId.slice(0, 8)
@@ -2764,6 +3006,8 @@ function App() {
         t: t3,
         locale,
         agents: snapshot?.agents ?? [],
+        workspaces: snapshot?.workspaces ?? [],
+        defaultWorkspaceId: snapshot?.defaultWorkspaceId ?? "",
         defaultCwd: snapshot?.defaultCwd ?? "",
         onClose: () => setShowWizard(false),
         onTest: (input) => requestWorker("bots.testConnection", input),
@@ -2808,15 +3052,39 @@ function App() {
 __name(App, "App");
 
 // src/panel/index.tsx
-if (typeof window !== "undefined" && window.orca) {
-  window.orca.on("theme", ({ colorScheme }) => {
-    document.documentElement.dataset.theme = colorScheme;
+function renderFatal(reason) {
+  const root2 = document.getElementById("root");
+  if (!root2) return;
+  const pre = document.createElement("pre");
+  pre.style.cssText = "box-sizing:border-box;margin:0;padding:16px;width:100%;height:100%;overflow:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;color:#b42318;background:var(--orca-background,#fff)";
+  pre.textContent = `Feishu Bridge panel failed to render
+
+${String(reason)}`;
+  root2.replaceChildren(pre);
+}
+__name(renderFatal, "renderFatal");
+if (typeof window !== "undefined") {
+  window.addEventListener("error", (event) => {
+    if (event.target && event.target !== window) return;
+    renderFatal(event.error ?? event.message);
   });
-  if (window.orca.document) {
-    void window.orca.document.get().catch(() => void 0);
+  try {
+    if (window.orca) {
+      window.orca.on("theme", ({ colorScheme }) => {
+        document.documentElement.dataset.theme = colorScheme;
+      });
+      if (window.orca.document) {
+        void window.orca.document.get().catch(() => void 0);
+      }
+    }
+  } catch {
   }
 }
 var root = document.getElementById("root");
 if (root) {
-  R(/* @__PURE__ */ u3(App, {}), root);
+  try {
+    R(/* @__PURE__ */ u3(App, {}), root);
+  } catch (err) {
+    renderFatal(err);
+  }
 }

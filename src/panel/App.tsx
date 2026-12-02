@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../shared/protocol'
-import type {
-  BotConnectionState,
-  BotCreateInput,
-  BotUpdateInput,
-  BotView,
-  BridgeSnapshot,
-  FeishuChatType,
-  FeishuDomain,
-  LogLevel,
-  ReplyStyle,
-  SafetyMode,
-  SessionRecord,
-  TestConnectionResult
+import {
+  DEFAULT_TASK_TIMEOUT_SEC,
+  MAX_TASK_TIMEOUT_SEC,
+  MIN_TASK_TIMEOUT_SEC,
+  type BotConnectionState,
+  type BotCreateInput,
+  type BotUpdateInput,
+  type BotView,
+  type BridgeSnapshot,
+  type FeishuChatType,
+  type FeishuDomain,
+  type LogLevel,
+  type ReplyFormat,
+  type ReplyStyle,
+  type SafetyMode,
+  type SessionRecord,
+  type TestConnectionResult
 } from '../shared/types'
 import { detectInitialLocale, getDictionary, type Locale } from './i18n'
 import { SessionTarget } from './components/SessionTarget'
@@ -109,7 +113,9 @@ export function App() {
   const [draftSystemPrompt, setDraftSystemPrompt] = useState('')
   const [draftAgentId, setDraftAgentId] = useState('')
   const [draftModel, setDraftModel] = useState('')
+  const [draftWorkspaceId, setDraftWorkspaceId] = useState('')
   const [draftCwd, setDraftCwd] = useState('')
+  const [draftContextDir, setDraftContextDir] = useState('')
   const [draftReplyAllP2P, setDraftReplyAllP2P] = useState(true)
   const [draftGroupMention, setDraftGroupMention] = useState(true)
   const [draftWhitelistOnly, setDraftWhitelistOnly] = useState(true)
@@ -118,9 +124,11 @@ export function App() {
   const [draftDenyUsers, setDraftDenyUsers] = useState('')
   const [draftDenyChats, setDraftDenyChats] = useState('')
   const [draftAdminUsers, setDraftAdminUsers] = useState('')
+  const [draftReplyFormat, setDraftReplyFormat] = useState<ReplyFormat>('card')
+  const [draftReactionEnabled, setDraftReactionEnabled] = useState(true)
   const [draftReplyStyle, setDraftReplyStyle] = useState<ReplyStyle>('stream')
   const [draftSafetyMode, setDraftSafetyMode] = useState<SafetyMode>('confirm')
-  const [draftTimeoutSec, setDraftTimeoutSec] = useState(120)
+  const [draftTimeoutSec, setDraftTimeoutSec] = useState(DEFAULT_TASK_TIMEOUT_SEC)
   const [draftMaxConcurrency, setDraftMaxConcurrency] = useState(2)
   const [draftMaxHistoryTurns, setDraftMaxHistoryTurns] = useState(10)
 
@@ -157,7 +165,9 @@ export function App() {
     setDraftSystemPrompt(c.systemPrompt)
     setDraftAgentId(c.agentId)
     setDraftModel(c.model ?? '')
+    setDraftWorkspaceId(c.workspaceId ?? '')
     setDraftCwd(c.cwd)
+    setDraftContextDir(c.contextDir ?? '')
     setDraftReplyAllP2P(c.triggers.replyAllP2P)
     setDraftGroupMention(c.triggers.groupRequireMention)
     setDraftWhitelistOnly(c.triggers.whitelistOnly)
@@ -166,6 +176,8 @@ export function App() {
     setDraftDenyUsers(formatIdList(c.triggers.denyUsers))
     setDraftDenyChats(formatIdList(c.triggers.denyChats))
     setDraftAdminUsers(formatIdList(c.triggers.adminUsers))
+    setDraftReplyFormat(c.replyFormat ?? 'card')
+    setDraftReactionEnabled(c.reactionEnabled ?? true)
     setDraftReplyStyle(c.replyStyle)
     setDraftSafetyMode(c.safetyMode)
     setDraftTimeoutSec(c.timeoutSec)
@@ -189,7 +201,9 @@ export function App() {
       draftSystemPrompt !== c.systemPrompt ||
       draftAgentId !== c.agentId ||
       draftModel !== (c.model ?? '') ||
+      draftWorkspaceId !== (c.workspaceId ?? '') ||
       draftCwd !== c.cwd ||
+      draftContextDir !== (c.contextDir ?? '') ||
       draftReplyAllP2P !== c.triggers.replyAllP2P ||
       draftGroupMention !== c.triggers.groupRequireMention ||
       draftWhitelistOnly !== c.triggers.whitelistOnly ||
@@ -198,6 +212,8 @@ export function App() {
       draftDenyUsers !== formatIdList(c.triggers.denyUsers) ||
       draftDenyChats !== formatIdList(c.triggers.denyChats) ||
       draftAdminUsers !== formatIdList(c.triggers.adminUsers) ||
+      draftReplyFormat !== (c.replyFormat ?? 'card') ||
+      draftReactionEnabled !== (c.reactionEnabled ?? true) ||
       draftReplyStyle !== c.replyStyle ||
       draftSafetyMode !== c.safetyMode ||
       draftTimeoutSec !== c.timeoutSec ||
@@ -216,7 +232,9 @@ export function App() {
     draftSystemPrompt,
     draftAgentId,
     draftModel,
+    draftWorkspaceId,
     draftCwd,
+    draftContextDir,
     draftReplyAllP2P,
     draftGroupMention,
     draftWhitelistOnly,
@@ -225,6 +243,8 @@ export function App() {
     draftDenyUsers,
     draftDenyChats,
     draftAdminUsers,
+    draftReplyFormat,
+    draftReactionEnabled,
     draftReplyStyle,
     draftSafetyMode,
     draftTimeoutSec,
@@ -254,6 +274,8 @@ export function App() {
     }
 
     void load()
+
+    if (!window.orca?.plugin) return
 
     const disposables = [
       window.orca.plugin.on('bridge.botUpdated', ({ bot }) => {
@@ -368,7 +390,9 @@ export function App() {
         systemPrompt: draftSystemPrompt,
         agentId: draftAgentId,
         model: draftModel.trim(),
-        cwd: draftCwd.trim(),
+        workspaceId: draftWorkspaceId,
+        cwd: draftWorkspaceId ? (selectedWorkspace?.path ?? draftCwd.trim()) : '',
+        contextDir: draftContextDir.trim(),
         triggers: {
           replyAllP2P: draftReplyAllP2P,
           groupRequireMention: draftGroupMention,
@@ -379,9 +403,14 @@ export function App() {
           denyChats: parseIdList(draftDenyChats),
           adminUsers: parseIdList(draftAdminUsers)
         },
+        replyFormat: draftReplyFormat,
+        reactionEnabled: draftReactionEnabled,
         replyStyle: draftReplyStyle,
         safetyMode: draftSafetyMode,
-        timeoutSec: Math.min(600, Math.max(10, Number(draftTimeoutSec) || 120)),
+        timeoutSec: Math.min(
+          MAX_TASK_TIMEOUT_SEC,
+          Math.max(MIN_TASK_TIMEOUT_SEC, Number(draftTimeoutSec) || DEFAULT_TASK_TIMEOUT_SEC)
+        ),
         maxConcurrency: Math.min(10, Math.max(1, Number(draftMaxConcurrency) || 2)),
         maxHistoryTurns: Math.min(50, Math.max(1, Number(draftMaxHistoryTurns) || 10))
       }
@@ -473,10 +502,19 @@ export function App() {
     return missing
   }, [snapshot?.capabilities])
 
-  const selectedAgentInfo = useMemo(() => {
+  const selectedWorkspace = useMemo(() => {
     if (!snapshot) return undefined
-    return snapshot.agents.find((a) => a.id === draftAgentId)
-  }, [snapshot, draftAgentId])
+    const wanted = draftWorkspaceId || snapshot.defaultWorkspaceId
+    return snapshot.workspaces.find((w) => w.id === wanted)
+  }, [snapshot, draftWorkspaceId])
+
+  const effectiveAgentId = draftAgentId || selectedWorkspace?.defaultAgentId || ''
+  const agentDisplayName = (id: string): string =>
+    snapshot?.agents.find((a) => a.id === id)?.displayName ?? id
+  const selectedAgentInfo = useMemo(() => {
+    if (!snapshot || !effectiveAgentId) return undefined
+    return snapshot.agents.find((a) => a.id === effectiveAgentId)
+  }, [snapshot, effectiveAgentId])
 
   const botSessions = useMemo(() => {
     if (!snapshot || !selectedBot) return []
@@ -956,6 +994,7 @@ export function App() {
               )}
 
               {activeTab === 'rules' && (
+                <>
                 <div class="fab-card">
                   <div class="fab-card-header">
                     <h3 class="fab-card-title">{t.systemPrompt}</h3>
@@ -967,7 +1006,25 @@ export function App() {
                     placeholder={t.systemPromptPlaceholder}
                     onInput={(e) => setDraftSystemPrompt(e.currentTarget.value)}
                   />
+                  <span class="fab-hint">{t.systemPromptHint}</span>
                 </div>
+
+                <div class="fab-card">
+                  <div class="fab-card-header">
+                    <h3 class="fab-card-title">{t.contextSection}</h3>
+                  </div>
+                  <div class="fab-field">
+                    <label class="fab-label">{t.contextDir}</label>
+                    <input
+                      class="fab-input"
+                      value={draftContextDir}
+                      placeholder={t.contextDirPlaceholder}
+                      onInput={(e) => setDraftContextDir(e.currentTarget.value)}
+                    />
+                    <span class="fab-hint">{t.contextDirHint}</span>
+                  </div>
+                </div>
+                </>
               )}
 
               {activeTab === 'agent' && (
@@ -988,6 +1045,66 @@ export function App() {
                     </div>
 
                     <div class="fab-field">
+                      <label class="fab-label">{t.workspaceLabel}</label>
+                      {snapshot.workspaces.length === 0 ? (
+                        <div class="fab-hint">{t.noWorkspacesDetected}</div>
+                      ) : (
+                        <select
+                          class="fab-select"
+                          value={draftWorkspaceId}
+                          onChange={(e) => {
+                            const id = e.currentTarget.value
+                            setDraftWorkspaceId(id)
+                            // Binding a workspace means: use the harness it was
+                            // created with. The user can still pick an explicit
+                            // override afterwards.
+                            if (id) setDraftAgentId('')
+                            const ws = snapshot.workspaces.find((w) => w.id === id)
+                            setDraftCwd(ws?.path ?? '')
+                          }}
+                        >
+                          <option value="">{t.followActiveWorkspace}</option>
+                          {snapshot.workspaces.map((ws) => (
+                            <option key={ws.id} value={ws.id}>
+                              {ws.project ? `${ws.project} / ` : ''}
+                              {ws.name}
+                              {ws.branch ? ` (${ws.branch})` : ''}
+                              {ws.isActive ? ` · ${t.workspaceActive}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {draftWorkspaceId && selectedWorkspace ? (
+                        <div class="fab-hint" style="margin-top: 6px;">
+                          <div>
+                            {t.workspacePath}: <code>{selectedWorkspace.path}</code>
+                          </div>
+                          <div>
+                            {t.workspaceDefaultAgent}:{' '}
+                            {selectedWorkspace.defaultAgentId
+                              ? agentDisplayName(selectedWorkspace.defaultAgentId)
+                              : t.workspaceAgentUnknown}
+                          </div>
+                          <div>{t.workspaceInheritHint}</div>
+                        </div>
+                      ) : (
+                        <div class="fab-hint" style="margin-top: 6px;">
+                          <div>{t.followActiveWorkspaceHint}</div>
+                          {selectedWorkspace && (
+                            <div>
+                              {t.workspacePath}: <code>{selectedWorkspace.path}</code>
+                              {' · '}
+                              {t.workspaceDefaultAgent}:{' '}
+                              {selectedWorkspace.defaultAgentId
+                                ? agentDisplayName(selectedWorkspace.defaultAgentId)
+                                : t.workspaceAgentUnknown}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div class="fab-field">
                       <label class="fab-label">{t.selectedAgent}</label>
                       {snapshot.agents.length === 0 ? (
                         <div class="fab-hint">{t.noAgentsDetected}</div>
@@ -997,6 +1114,12 @@ export function App() {
                           value={draftAgentId}
                           onChange={(e) => setDraftAgentId(e.currentTarget.value)}
                         >
+                          <option value="">
+                            {t.followWorkspaceAgent}
+                            {selectedWorkspace?.defaultAgentId
+                              ? ` (${agentDisplayName(selectedWorkspace.defaultAgentId)})`
+                              : ''}
+                          </option>
                           {snapshot.agents.map((ag) => (
                             <option key={ag.id} value={ag.id} disabled={!ag.available}>
                               {ag.displayName} —{' '}
@@ -1007,6 +1130,18 @@ export function App() {
                           ))}
                         </select>
                       )}
+                      <span class="fab-hint">{t.followWorkspaceAgentHint}</span>
+                    </div>
+
+                    <div class="fab-field">
+                      <label class="fab-label">{t.modelLabel}</label>
+                      <input
+                        class="fab-input"
+                        value={draftModel}
+                        placeholder={t.modelPlaceholder}
+                        onInput={(e) => setDraftModel(e.currentTarget.value)}
+                      />
+                      <span class="fab-hint">{t.modelHint}</span>
                     </div>
 
                     {selectedAgentInfo && (
@@ -1024,45 +1159,6 @@ export function App() {
                         )}
                       </div>
                     )}
-
-                    <div class="fab-field">
-                      <label class="fab-label">{t.cwdLabel}</label>
-                      <div class="fab-control-row">
-                        <input
-                          class="fab-input"
-                          style="flex: 1; min-width: 0;"
-                          value={draftCwd}
-                          placeholder={snapshot.defaultCwd || t.cwdPlaceholder}
-                          onInput={(e) => setDraftCwd(e.currentTarget.value)}
-                        />
-                        {snapshot.defaultCwd && (
-                          <button
-                            type="button"
-                            class="fab-btn fab-btn-sm"
-                            onClick={() => setDraftCwd(snapshot.defaultCwd)}
-                          >
-                            {t.useWorkspaceCwd}
-                          </button>
-                        )}
-                      </div>
-                      {snapshot.workspaces.length > 0 && (
-                        <select
-                          class="fab-select fab-subcontrol"
-                          value=""
-                          onChange={(e) => {
-                            if (e.currentTarget.value) setDraftCwd(e.currentTarget.value)
-                          }}
-                        >
-                          <option value="">{t.pickWorkspace}</option>
-                          {snapshot.workspaces.map((ws) => (
-                            <option key={ws.id} value={ws.path}>
-                              {ws.name}
-                              {ws.branch ? ` (${ws.branch})` : ''} — {ws.path}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
 
                     <div class="fab-field">
                       <label class="fab-label">{t.safetySection}</label>
@@ -1168,28 +1264,53 @@ export function App() {
                     <div class="fab-card-header">
                       <h3 class="fab-card-title">{t.replySection}</h3>
                     </div>
+                    <div class="fab-field">
+                      <label class="fab-label">{t.replyFormat}</label>
+                      <select
+                        class="fab-select"
+                        value={draftReplyFormat}
+                        onChange={(e) => setDraftReplyFormat(e.currentTarget.value as ReplyFormat)}
+                      >
+                        <option value="card">{t.replyFormatCard}</option>
+                        <option value="markdown">{t.replyFormatMarkdown}</option>
+                        <option value="text">{t.replyFormatText}</option>
+                      </select>
+                      <span class="fab-hint">{t.replyFormatHint}</span>
+                    </div>
+                    <div class="fab-setting-list">
+                      <CheckboxRow
+                        checked={draftReactionEnabled}
+                        onChange={setDraftReactionEnabled}
+                        label={t.reactionEnabled}
+                        hint={t.reactionEnabledHint}
+                      />
+                    </div>
                     <div class="fab-field-row">
-                      <div class="fab-field">
-                        <label class="fab-label">{t.replyStyle}</label>
-                        <select
-                          class="fab-select"
-                          value={draftReplyStyle}
-                          onChange={(e) => setDraftReplyStyle(e.currentTarget.value as ReplyStyle)}
-                        >
-                          <option value="stream">{t.replyStream}</option>
-                          <option value="once">{t.replyOnce}</option>
-                        </select>
-                      </div>
+                      {draftReplyFormat === 'card' && (
+                        <div class="fab-field">
+                          <label class="fab-label">{t.replyStyle}</label>
+                          <select
+                            class="fab-select"
+                            value={draftReplyStyle}
+                            onChange={(e) => setDraftReplyStyle(e.currentTarget.value as ReplyStyle)}
+                          >
+                            <option value="stream">{t.replyStream}</option>
+                            <option value="once">{t.replyOnce}</option>
+                          </select>
+                          <span class="fab-hint">{t.replyStyleHint}</span>
+                        </div>
+                      )}
                       <div class="fab-field">
                         <label class="fab-label">{t.timeoutSec}</label>
                         <input
                           class="fab-input"
                           type="number"
-                          min={10}
-                          max={600}
+                          min={MIN_TASK_TIMEOUT_SEC}
+                          max={MAX_TASK_TIMEOUT_SEC}
                           value={draftTimeoutSec}
                           onInput={(e) => setDraftTimeoutSec(Number(e.currentTarget.value))}
                         />
+                        <span class="fab-hint">{t.timeoutSecHint}</span>
                       </div>
                     </div>
                     <div class="fab-field-row">
@@ -1278,6 +1399,9 @@ export function App() {
                               <span class="fab-badge">
                                 {Math.floor(sess.turns.length / 2)} {t.turnsCount}
                               </span>
+                              {sess.paused && (
+                                <span class="fab-badge fab-badge-danger">{t.sessionPaused}</span>
+                              )}
                               {sess.orcaSessionId && (
                                 <span class="fab-badge fab-badge-primary">
                                   Orca: {sess.orcaSessionId.slice(0, 8)}
@@ -1402,6 +1526,8 @@ export function App() {
           t={t}
           locale={locale}
           agents={snapshot?.agents ?? []}
+          workspaces={snapshot?.workspaces ?? []}
+          defaultWorkspaceId={snapshot?.defaultWorkspaceId ?? ''}
           defaultCwd={snapshot?.defaultCwd ?? ''}
           onClose={() => setShowWizard(false)}
           onTest={(input) => requestWorker('bots.testConnection', input)}

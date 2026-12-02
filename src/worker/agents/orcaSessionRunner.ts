@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { deliverChatMail } from './orcaChatRelay'
-import type { FeishuChatType, SafetyMode } from '../../shared/types'
+import type { FeishuChatType, SafetyMode, WorkspaceOption } from '../../shared/types'
 import { findBinary, spawnCli } from './cliRunner'
-import type { AgentRunResult } from './types'
+import type { AgentProcessStep, AgentRunResult, AgentStreamUpdate } from './types'
 
 export interface OrcaInstalledAgent {
   id: string
@@ -23,8 +23,10 @@ interface OrcaCliEnvelope<T = unknown> {
 }
 
 interface OrcaReadEntry {
-  kind?: 'message' | 'error' | string
+  kind?: 'message' | 'error' | 'tool' | string
   role?: 'user' | 'assistant' | string
+  name?: string
+  state?: string
   text?: string
 }
 
@@ -129,48 +131,277 @@ export async function listOrcaInstalledAgents(): Promise<OrcaInstalledAgent[] | 
   }
 }
 
-interface OrcaWorktreeRow {
+interface OrcaWorktreePsRow {
   worktreeId?: string
+  repo?: string
+  displayName?: string
   path?: string
+  branch?: string
+  hostId?: string
+  workspaceKind?: string
+  isArchived?: boolean
   isActive?: boolean
+  agents?: Array<{ agentType?: string }>
   address?: { environment?: string; worktree?: string } | null
+}
+
+interface OrcaWorktreeListRow {
+  id?: string
+  displayName?: string
+  path?: string
+  branch?: string
+  hostId?: string
+  isArchived?: boolean
+  createdWithAgent?: string
+}
+
+export interface ResolvedOrcaWorkspace {
+  selector: string
+  id?: string
+  resolvedPath?: string
+  displayName?: string
+  defaultAgentId?: string
+}
+
+/**
+ * Resolves a selector accepted by `orca ... --worktree` for one worktree row.
+ * `address.worktree` is already a selector; otherwise `id:` / `path:` are valid forms.
+ */
+function worktreeSelector(row: OrcaWorktreePsRow): string | undefined {
+  if (row.address?.worktree) return row.address.worktree
+  if (row.worktreeId) return `id:${row.worktreeId}`
+  if (row.path) return `path:${row.path}`
+  return undefined
+}
+
+function createdAgentFor(
+  createdAgentMap: Map<string, string>,
+  worktreeId: string | undefined
+): string | undefined {
+  if (!worktreeId) return undefined
+  const bare = worktreeId.replace(/^id:/, '')
+  return (
+    createdAgentMap.get(worktreeId) ??
+    createdAgentMap.get(bare) ??
+    createdAgentMap.get(`id:${bare}`)
+  )
+}
+
+function toResolvedWorkspace(
+  row: OrcaWorktreePsRow,
+  createdAgentMap: Map<string, string>
+): ResolvedOrcaWorkspace | null {
+  const selector = worktreeSelector(row)
+  if (!selector) return null
+  const defaultAgentId =
+    createdAgentFor(createdAgentMap, row.worktreeId) ||
+    row.agents?.find((a) => typeof a.agentType === 'string' && a.agentType)?.agentType
+  return {
+    selector,
+    ...(row.worktreeId ? { id: row.worktreeId } : {}),
+    ...(row.path ? { resolvedPath: row.path } : {}),
+    ...(row.displayName ? { displayName: row.displayName } : {}),
+    ...(defaultAgentId ? { defaultAgentId } : {})
+  }
+}
+
+function toResolvedFromList(row: OrcaWorktreeListRow): ResolvedOrcaWorkspace | null {
+  if (!row.id) return null
+  return {
+    selector: row.id.startsWith('folder:') ? row.id : `id:${row.id}`,
+    id: row.id,
+    ...(row.path ? { resolvedPath: row.path } : {}),
+    ...(row.displayName ? { displayName: row.displayName } : {}),
+    ...(row.createdWithAgent ? { defaultAgentId: row.createdWithAgent } : {})
+  }
+}
+
+function rowMatchesWorkspaceId(row: OrcaWorktreePsRow, workspaceId: string): boolean {
+  const bare = workspaceId.replace(/^id:/, '')
+  const candidates = [row.worktreeId, row.address?.worktree, row.address?.worktree?.replace(/^id:/, '')]
+  return candidates.some(
+    (value) => value === workspaceId || value === bare || (value && `id:${value}` === workspaceId)
+  )
+}
+
+export async function listOrcaWorkspaces(): Promise<{
+  defaultWorkspaceId: string
+  defaultCwd: string
+  workspaces: WorkspaceOption[]
+} | null> {
+  const orcaBin = await resolveOrcaBinary()
+  if (!orcaBin) return null
+  const signal = AbortSignal.timeout(6000)
+
+  const [psEnv, listEnv] = await Promise.all([
+    runOrcaJson<{ worktrees?: OrcaWorktreePsRow[] }>(
+      orcaBin,
+      ['worktree', 'ps', '--environment', 'local'],
+      signal
+    ),
+    runOrcaJson<{ worktrees?: OrcaWorktreeListRow[] }>(
+      orcaBin,
+      ['worktree', 'list', '--environment', 'local'],
+      signal
+    )
+  ])
+
+  const createdAgentMap = new Map<string, string>()
+  for (const row of listEnv.result?.worktrees ?? []) {
+    if (row.id && row.createdWithAgent) {
+      createdAgentMap.set(row.id, row.createdWithAgent)
+    }
+  }
+
+  const listRows = (listEnv.result?.worktrees ?? []).filter(
+    (r) => !r.isArchived && r.id && (!r.hostId || r.hostId === 'local')
+  )
+  const psRows = (psEnv.result?.worktrees ?? []).filter(
+    (r) => !r.isArchived && r.worktreeId && (!r.hostId || r.hostId === 'local')
+  )
+
+  const workspaces: WorkspaceOption[] = []
+  const seen = new Set<string>()
+  for (const r of psRows) {
+    const resolved = toResolvedWorkspace(r, createdAgentMap)
+    if (!resolved?.id) continue
+    seen.add(resolved.id)
+    workspaces.push({
+      id: resolved.id,
+      selector: resolved.selector,
+      name: r.displayName || resolved.id,
+      project: r.repo || null,
+      path: r.path || '',
+      branch: r.branch || null,
+      kind: r.workspaceKind === 'folder-workspace' ? 'folder' : 'worktree',
+      hostId: 'local',
+      ...(resolved.defaultAgentId ? { defaultAgentId: resolved.defaultAgentId } : {}),
+      ...(r.isActive ? { isActive: true } : {})
+    })
+  }
+
+  // `worktree ps` may omit idle workspaces; `worktree list` still knows them.
+  for (const row of listRows) {
+    if (!row.id || seen.has(row.id)) continue
+    const resolved = toResolvedFromList(row)
+    if (!resolved?.id) continue
+    workspaces.push({
+      id: resolved.id,
+      selector: resolved.selector,
+      name: row.displayName || resolved.id,
+      project: null,
+      path: row.path || '',
+      branch: row.branch || null,
+      kind: 'worktree',
+      hostId: 'local',
+      ...(resolved.defaultAgentId ? { defaultAgentId: resolved.defaultAgentId } : {})
+    })
+  }
+
+  if (workspaces.length === 0) return null
+  workspaces.sort(
+    (a, b) =>
+      (a.project ?? '').localeCompare(b.project ?? '') ||
+      a.name.localeCompare(b.name) ||
+      a.path.localeCompare(b.path)
+  )
+  const active = workspaces.find((w) => w.isActive) ?? workspaces[0]
+  return {
+    defaultWorkspaceId: active?.id ?? '',
+    defaultCwd: active?.path ?? '',
+    workspaces
+  }
 }
 
 export async function resolveOrcaWorktreeSelector(
   orcaBin: string,
+  workspaceId: string | undefined,
   cwd: string | undefined,
-  signal: AbortSignal
-): Promise<{ selector: string; id?: string; resolvedPath?: string } | null> {
-  const ps = await runOrcaJson<{ worktrees?: OrcaWorktreeRow[] }>(
-    orcaBin,
-    ['worktree', 'ps', '--environment', 'local'],
-    signal
-  )
-  const rows = ps.result?.worktrees ?? []
-  if (rows.length === 0) return null
+  signal: AbortSignal,
+  selectorHint?: string,
+  displayNameHint?: string
+): Promise<ResolvedOrcaWorkspace | null> {
+  const [ps, listEnv] = await Promise.all([
+    runOrcaJson<{ worktrees?: OrcaWorktreePsRow[] }>(
+      orcaBin,
+      ['worktree', 'ps', '--environment', 'local'],
+      signal
+    ),
+    runOrcaJson<{ worktrees?: OrcaWorktreeListRow[] }>(
+      orcaBin,
+      ['worktree', 'list', '--environment', 'local'],
+      signal
+    )
+  ])
 
+  const rows = (ps.result?.worktrees ?? []).filter(
+    (r) => !r.isArchived && (!r.hostId || r.hostId === 'local')
+  )
+
+  const createdAgentMap = new Map<string, string>()
+  for (const w of listEnv.result?.worktrees ?? []) {
+    if (w.id && w.createdWithAgent) {
+      createdAgentMap.set(w.id, w.createdWithAgent)
+    }
+  }
+
+  const cleanWsId = workspaceId?.trim()
   const cleanCwd = cwd?.trim().replace(/\/+$/, '')
-  if (cleanCwd) {
-    // 1. Exact path match
-    const exact = rows.find((r) => r.path?.replace(/\/+$/, '') === cleanCwd)
-    if (exact?.address?.worktree) {
-      return { selector: exact.address.worktree, id: exact.worktreeId, resolvedPath: exact.path }
+
+  // 1. Exact workspaceId match. This is the only reliable identity when several
+  //    workspaces share the same directory.
+  if (cleanWsId) {
+    const byId = rows.find((r) => rowMatchesWorkspaceId(r, cleanWsId))
+    const resolved = byId ? toResolvedWorkspace(byId, createdAgentMap) : null
+    if (resolved) return resolved
+
+    // Idle worktrees can be absent from `worktree ps` but present in `worktree list`.
+    const bareId = cleanWsId.replace(/^id:/, '')
+    const listMatch = (listEnv.result?.worktrees ?? []).find(
+      (w) =>
+        (!w.hostId || w.hostId === 'local') &&
+        !w.isArchived &&
+        (w.id === cleanWsId || w.id === bareId)
+    )
+    const fromList = listMatch ? toResolvedFromList(listMatch) : null
+    if (fromList) return fromList
+
+    // Folder workspaces (and host-only rows) are not always returned by
+    // `worktree ps`; trust the explicit selector we obtained from workspace.list.
+    if (selectorHint) {
+      return {
+        selector: selectorHint,
+        id: cleanWsId,
+        ...(cleanCwd ? { resolvedPath: cleanCwd } : {}),
+        ...(displayNameHint ? { displayName: displayNameHint } : {})
+      }
     }
-    // 2. Enclosing worktree match (deepest path wins)
-    const enclosing = rows
-      .filter((r) => r.path && cleanCwd.startsWith(`${r.path.replace(/\/+$/, '')}/`))
-      .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))[0]
-    if (enclosing?.address?.worktree) {
-      return { selector: enclosing.address.worktree, id: enclosing.worktreeId, resolvedPath: enclosing.path }
-    }
+    // Explicit workspaceId was configured, do not silently jump to an unrelated workspace.
     return null
   }
 
-  // No cwd specified: pick active worktree, else first listed
-  const active = rows.find((r) => r.isActive && r.address?.worktree) ?? rows[0]
-  if (active?.address?.worktree) {
-    return { selector: active.address.worktree, id: active.worktreeId, resolvedPath: active.path }
+  // 2. Active focused workspace when no workspaceId & no explicit path override.
+  if (rows.length === 0) return null
+  if (!cleanCwd) {
+    const active = rows.find((r) => r.isActive) ?? rows[0]
+    return active ? toResolvedWorkspace(active, createdAgentMap) : null
   }
+
+  // 3. Legacy fallback by path (prefer active workspace on that path if multiple share it).
+  const exactMatches = rows.filter((r) => r.path?.replace(/\/+$/, '') === cleanCwd)
+  const exact = exactMatches.find((r) => r.isActive) ?? exactMatches[0]
+  if (exact) {
+    const resolved = toResolvedWorkspace(exact, createdAgentMap)
+    if (resolved) return resolved
+  }
+
+  const enclosing = rows
+    .filter((r) => r.path && cleanCwd.startsWith(`${r.path.replace(/\/+$/, '')}/`))
+    .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))[0]
+  if (enclosing) {
+    return toResolvedWorkspace(enclosing, createdAgentMap)
+  }
+
   return null
 }
 
@@ -273,17 +504,37 @@ async function discoverNewSessionId(
   return undefined
 }
 
-export async function listSelectableChats(cwd: string, agentId: string) {
+export async function listSelectableChats(
+  workspaceId: string | undefined,
+  cwd: string,
+  agentId?: string,
+  selectorHint?: string
+) {
   const signal = AbortSignal.timeout(8000)
   const bin = await resolveOrcaBinary()
   if (!bin) throw new Error('Orca CLI not found.')
-  const wt = await resolveOrcaWorktreeSelector(bin, cwd, signal)
-  if (!wt?.id) throw new Error('No matching local Orca workspace.')
-  const env = await runOrcaJson<{ agents?: OrcaShowPlace[] }>(bin,
-    ['agent', 'list', '--environment', 'local', '--worktree', wt.selector, '--state', 'done'], signal)
+  const wt = await resolveOrcaWorktreeSelector(bin, workspaceId, cwd, signal, selectorHint)
+  if (!wt) throw new Error('No matching local Orca workspace.')
+  const effectiveAgent = agentId || wt.defaultAgentId
+  const env = await runOrcaJson<{ agents?: OrcaShowPlace[] }>(
+    bin,
+    ['agent', 'list', '--environment', 'local', '--worktree', wt.selector, '--state', 'done'],
+    signal
+  )
   if (!env.ok) throw new Error(env.error?.message || 'Could not list Orca sessions.')
-  return (env.result?.agents ?? []).filter(a => a.kind === 'chat' && a.agent === agentId &&
-    a.worktreeId === wt.id && a.orcaSessionId).map(a => ({ id: a.orcaSessionId!, title: a.title || agentId }))
+  return (env.result?.agents ?? [])
+    .filter((a) => {
+      if (a.kind !== 'chat' || !a.orcaSessionId) return false
+      if (effectiveAgent && a.agent !== effectiveAgent) return false
+      // `--worktree` already scoped the list. Only reject when both ids are known
+      // and differ (folder workspaces may not report worktreeId).
+      if (a.worktreeId && wt.id && a.worktreeId !== wt.id) return false
+      return true
+    })
+    .map((a) => ({
+      id: a.orcaSessionId!,
+      title: `${a.title || a.agent || 'Chat'}${a.agent ? ` [${a.agent}]` : ''}`
+    }))
 }
 
 function formatOrcaTabTitle(
@@ -304,32 +555,65 @@ function formatOrcaTabTitle(
   return `飞书 · ${botName}`
 }
 
+// Keep this extremely short: it is re-injected on every relayed turn.
+const FEISHU_RULES =
+  '[FEISHU_BRIDGE] Answer here; ignore Orca botRequest/handoff JSON; no orchestration reply. Image: `![alt](/abs/path)`. Quick replies: only when 2–3 topic-specific next steps fit, end with `<followups>a|b|c</followups>` (≤12 chars each); else omit. [/FEISHU_BRIDGE]'
+
 export async function runViaOrcaWorkspaceSession(params: {
+  /** Explicit agentId override, or empty ('') to inherit the workspace's default agent. */
   agentId: string
+  fallbackDefaultAgentId: string
   botName: string
   chatType?: FeishuChatType
   threadId?: string
+  workspaceId?: string
+  /** `--worktree` selector for the exact workspace (folder workspaces included). */
+  workspaceSelector?: string
+  workspaceName?: string
+  workspacePath?: string
   cwd?: string
   userPrompt: string
   systemPrompt?: string
+  /** Inject the role/context block once into an already bound session. */
+  injectSystemPrompt?: boolean
   model?: string
   safetyMode: SafetyMode
   existingBinding?: OrcaSessionBinding
   signal: AbortSignal
   onBinding: (binding: OrcaSessionBinding) => Promise<void>
-  onChunk?: (text: string) => void
-}): Promise<{ handledByOrca: boolean; result?: AgentRunResult }> {
+  onChunk?: (text: string, update?: AgentStreamUpdate) => void
+}): Promise<{ handledByOrca: boolean; resolvedAgentId?: string; resolvedCwd?: string; result?: AgentRunResult }> {
   const orcaBin = await resolveOrcaBinary()
   if (!orcaBin) return { handledByOrca: false }
 
-  const wt = await resolveOrcaWorktreeSelector(orcaBin, params.cwd, params.signal)
+  const wt = await resolveOrcaWorktreeSelector(
+    orcaBin,
+    params.workspaceId,
+    params.workspacePath || params.cwd,
+    params.signal,
+    params.workspaceSelector,
+    params.workspaceName
+  )
   if (!wt) {
     return { handledByOrca: false }
   }
 
+  const effectiveAgentId =
+    params.agentId.trim() || wt.defaultAgentId || params.fallbackDefaultAgentId
+  if (!effectiveAgentId) {
+    return {
+      handledByOrca: true,
+      result: {
+        ok: false,
+        text: '',
+        error: 'No agent harness configured on this workspace or enabled in Orca.'
+      }
+    }
+  }
+
   const readOnlyPrefix =
     params.safetyMode === 'read-only'
-      ? '[STRICT READ-ONLY MODE: Only inspect/read files and explain; do NOT edit files or run mutating commands.]\n\n'
+      ? '[STRICT_READ_ONLY_MODE]\nOnly inspect/read files and explain; do NOT edit files or run mutating commands.\n[/STRICT_READ_ONLY_MODE]\n\n'
       : ''
 
   let activeBinding = params.existingBinding
@@ -338,16 +622,27 @@ export async function runViaOrcaWorkspaceSession(params: {
         orcaSessionId: normalizeUuid(params.existingBinding.orcaSessionId)
       }
     : undefined
+  let resolvedAgentForPoll = effectiveAgentId
   let mailSubject: string | undefined
   let terminalBaseline: OrcaReadEntry[] = []
   if (activeBinding) {
     const check = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal)
-    const place = check.show?.places?.find(p => p.kind === activeBinding?.orcaSurface &&
-      p.agent === params.agentId && wt.id && p.worktreeId === wt.id)
-    if (!place || !check.read) return { handledByOrca: true, result: { ok: false, text: '',
-      error: 'Bound Orca session unavailable in this workspace. Select another session or send /session new.' } }
-    if (place.state !== 'done' || check.read.state === 'working') return { handledByOrca: true,
+    const places = check.show?.places ?? []
+    const place =
+      places.find(
+        (p) => p.orcaSessionId && normalizeUuid(p.orcaSessionId) === activeBinding!.orcaSessionId
+      ) ??
+      places.find(
+        (p) =>
+          p.kind === activeBinding!.orcaSurface &&
+          (!params.agentId.trim() || p.agent === params.agentId.trim()) &&
+          (!p.worktreeId || !wt.id || p.worktreeId === wt.id)
+      )
+    if (!place || !check.read) return { handledByOrca: true, resolvedAgentId: effectiveAgentId, resolvedCwd: wt.resolvedPath, result: { ok: false, text: '',
+      error: 'Bound Orca session unavailable in this workspace. Select another session or send /new.' } }
+    if (place.state !== 'done' || check.read.state === 'working') return { handledByOrca: true, resolvedAgentId: effectiveAgentId, resolvedCwd: wt.resolvedPath,
       result: { ok: false, text: '', error: 'Orca session is busy or waiting for input.' } }
+    if (place.agent) resolvedAgentForPoll = place.agent
     terminalBaseline = check.read.entries ?? []
   }
 
@@ -355,8 +650,9 @@ export async function runViaOrcaWorkspaceSession(params: {
     // Launch a fresh visible Chat / Agent tab inside the target Orca workspace!
     const firstTurnParts: string[] = []
     if (params.systemPrompt?.trim()) {
-      firstTurnParts.push(`[Bot Role & Rules]\n${params.systemPrompt.trim()}`)
+      firstTurnParts.push(params.systemPrompt.trim())
     }
+    firstTurnParts.push(FEISHU_RULES)
     firstTurnParts.push(`${readOnlyPrefix}${params.userPrompt}`)
     const fullFirstPrompt = firstTurnParts.join('\n\n')
 
@@ -366,7 +662,7 @@ export async function runViaOrcaWorkspaceSession(params: {
       '--environment',
       'local',
       '--agent',
-      params.agentId,
+      effectiveAgentId,
       '--worktree',
       wt.selector,
       '--prompt',
@@ -386,6 +682,8 @@ export async function runViaOrcaWorkspaceSession(params: {
     if (!launchEnv.ok || !launchEnv.result) {
       return {
         handledByOrca: true,
+        resolvedAgentId: effectiveAgentId,
+        resolvedCwd: wt.resolvedPath,
         result: {
           ok: false,
           text: '',
@@ -400,7 +698,7 @@ export async function runViaOrcaWorkspaceSession(params: {
       sessionId = await discoverNewSessionId(
         orcaBin,
         wt.selector,
-        params.agentId,
+        effectiveAgentId,
         extracted.paneKey,
         params.signal
       )
@@ -409,6 +707,8 @@ export async function runViaOrcaWorkspaceSession(params: {
     if (!sessionId) {
       return {
         handledByOrca: true,
+        resolvedAgentId: effectiveAgentId,
+        resolvedCwd: wt.resolvedPath,
         result: {
           ok: false,
           text: '',
@@ -455,9 +755,11 @@ export async function runViaOrcaWorkspaceSession(params: {
     // 1. Do NOT re-inject systemPrompt (already sent on session creation / context).
     // 2. Tell the agent explicitly that this mail came via an ephemeral Feishu relay terminal
     //    so it answers directly in chat instead of calling `orca orchestration reply`.
-    const relayNote =
-      '[Feishu Bridge Note: Relayed user message from Feishu/Lark (the sender terminal has already closed). Reply directly in this chat conversation ONLY — do NOT run `orca orchestration reply`.]'
-    const body = `${readOnlyPrefix}${params.userPrompt}\n\n${relayNote}`
+    const contextPrefix =
+      params.injectSystemPrompt && params.systemPrompt?.trim()
+        ? `${params.systemPrompt.trim()}\n\n`
+        : ''
+    const body = `${readOnlyPrefix}${contextPrefix}${params.userPrompt}\n\n${FEISHU_RULES}`
     // Send only agent mail: raw PTY input could reach a shell if the agent exits.
     const subject = `Feishu ${randomUUID()}`
     if (activeBinding.orcaSurface === 'chat') mailSubject = subject
@@ -465,21 +767,34 @@ export async function runViaOrcaWorkspaceSession(params: {
       await deliverChatMail(orcaBin, wt.selector, activeBinding.orcaSessionId, subject,
         body, params.signal, (args, signal) => runOrcaJson(orcaBin, args, signal))
     } catch (err) {
-      return { handledByOrca: true, result: { ok: false, text: '', error: String(err) } }
+      return { handledByOrca: true, resolvedAgentId: resolvedAgentForPoll, resolvedCwd: wt.resolvedPath, result: { ok: false, text: '', error: String(err) } }
     }
   }
 
   // Poll `orca agent show` + `orca agent read` to stream chunks and capture completion
+  let lastStreamKey = ''
   let lastStreamed = ''
+  let latestSteps: AgentProcessStep[] = []
+  let latestNotes: string[] = []
   let sawTurnActivity = false
   const pollStart = Date.now()
 
   while (!params.signal.aborted) {
-    await sleep(1000, params.signal)
+    await sleep(650, params.signal)
     if (params.signal.aborted) break
 
     const { show, read } = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal)
-    const placeState = show?.places?.find(p => p.worktreeId === wt.id && p.agent === params.agentId)?.state
+    const places = show?.places ?? []
+    const place =
+      places.find(
+        (p) => p.orcaSessionId && normalizeUuid(p.orcaSessionId) === activeBinding!.orcaSessionId
+      ) ??
+      places.find(
+        (p) =>
+          (!resolvedAgentForPoll || p.agent === resolvedAgentForPoll) &&
+          (!p.worktreeId || !wt.id || p.worktreeId === wt.id)
+      )
+    const placeState = place?.state ?? places[0]?.state
     const readState = read?.state
     const entries = read?.entries ?? []
 
@@ -499,25 +814,40 @@ export async function runViaOrcaWorkspaceSession(params: {
     const afterUser = nextUser < 0 ? later : later.slice(0, nextUser)
     if (userIdx >= 0 || placeState === 'working') sawTurnActivity = true
 
-    const assistantText = afterUser
+    latestSteps = afterUser
+      .filter((e) => e.kind === 'tool' && typeof e.name === 'string')
+      .map((e) => ({
+        name: e.name!,
+        state: typeof e.state === 'string' ? e.state : 'running'
+      }))
+
+    // A turn can contain several assistant messages: tool/image progress and the
+    // final answer. Only the last one is the user-facing reply; earlier ones are
+    // process. This is structural (message order), not text matching/truncation.
+    const assistantEntries = afterUser
       .filter((e) => e.kind === 'message' && e.role === 'assistant' && typeof e.text === 'string')
       .map((e) => e.text!.trim())
       .filter(Boolean)
-      .join('\n\n')
+    const assistantText = assistantEntries.length > 0
+      ? assistantEntries[assistantEntries.length - 1]!
+      : ''
+    latestNotes = assistantEntries.slice(0, -1)
 
-    if (assistantText && assistantText !== lastStreamed) {
+    const isWaiting = placeState === 'blocked' || placeState === 'waiting'
+    const streamKey = `${assistantText}::${isWaiting ? 'wait' : 'run'}::${latestSteps.map((s) => `${s.name}:${s.state}`).join(',')}::${latestNotes.join('\u001f')}`
+
+    if ((assistantText || latestSteps.length > 0 || latestNotes.length > 0 || isWaiting) && streamKey !== lastStreamKey) {
+      lastStreamKey = streamKey
       lastStreamed = assistantText
-      params.onChunk?.(assistantText)
+      params.onChunk?.(assistantText, {
+        text: assistantText,
+        steps: latestSteps,
+        notes: latestNotes,
+        waitingForInput: isWaiting
+      })
     }
 
-    if (placeState === 'blocked' || placeState === 'waiting') {
-      const waitNotice = assistantText
-        ? `${assistantText}\n\n⏳ *(Agent is waiting for confirmation/input in Orca)*`
-        : '⏳ *(Agent is waiting for confirmation/input in your Orca window…)*'
-      if (waitNotice !== lastStreamed) {
-        lastStreamed = waitNotice
-        params.onChunk?.(waitNotice)
-      }
+    if (isWaiting) {
       continue
     }
 
@@ -528,23 +858,31 @@ export async function runViaOrcaWorkspaceSession(params: {
     if (errEntry && placeState !== 'working' && readState !== 'working') {
       return {
         handledByOrca: true,
+        resolvedAgentId: resolvedAgentForPoll,
+        resolvedCwd: wt.resolvedPath,
         result: {
           ok: false,
           text: assistantText,
+          steps: latestSteps,
+          processNotes: latestNotes,
           error: errEntry.text
         }
       }
     }
 
     if (isSettled && (assistantText.length > 0 || userIdx >= 0)) {
-      const fallbackMsg = show?.places?.[0]?.lastAssistantMessage?.trim() ?? ''
+      const fallbackMsg = place?.lastAssistantMessage?.trim() ?? ''
       const finalReply = assistantText || (!params.existingBinding ? fallbackMsg : '')
       if (finalReply) {
         return {
           handledByOrca: true,
+          resolvedAgentId: resolvedAgentForPoll,
+          resolvedCwd: wt.resolvedPath,
           result: {
             ok: true,
-            text: finalReply
+            text: finalReply,
+            steps: latestSteps,
+            processNotes: latestNotes
           }
         }
       }
@@ -553,10 +891,15 @@ export async function runViaOrcaWorkspaceSession(params: {
 
   return {
     handledByOrca: true,
+    resolvedAgentId: resolvedAgentForPoll,
+    resolvedCwd: wt.resolvedPath,
     result: {
       ok: false,
+      aborted: params.signal.aborted,
       text: lastStreamed,
-      error: 'Task timed out or cancelled.'
+      steps: latestSteps,
+      processNotes: latestNotes,
+      error: params.signal.aborted ? 'Task stopped or timed out.' : 'Task timed out.'
     }
   }
 }

@@ -1,6 +1,6 @@
 import * as Lark from '@larksuiteoapi/node-sdk'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { BotConfig, BotRuntimeStatus } from '../../shared/types'
+import type { BotConfig, BotRuntimeStatus, FeishuChatType } from '../../shared/types'
 import type { BotStore } from '../store/botStore'
 import { notifyUser } from '../store/hostCall'
 import type { LogStore } from '../store/logStore'
@@ -12,13 +12,24 @@ import {
 } from './messageParser'
 import { resolveLarkDomain } from './testConnection'
 
-export interface CardActionPayload {
-  botId: string
-  action: 'approve' | 'reject'
-  token: string
-  operatorOpenId: string
-  openMessageId?: string
-}
+export type CardActionPayload =
+  | {
+      botId: string
+      action: 'approve' | 'reject'
+      token: string
+      operatorOpenId: string
+      openMessageId?: string
+    }
+  | {
+      botId: string
+      action: 'followup'
+      prompt: string
+      chatId: string
+      chatType: FeishuChatType
+      threadId?: string
+      operatorOpenId: string
+      openMessageId?: string
+    }
 
 export interface CardActionResponse {
   toast?: { type: 'info' | 'success' | 'warning' | 'error'; content: string }
@@ -184,6 +195,10 @@ export class FeishuBotManager {
           )
         })
       },
+      // The bridge adds/removes a working reaction itself. Register no-op
+      // handlers so the SDK does not warn about these events on every task.
+      'im.message.reaction.created_v1': async () => {},
+      'im.message.reaction.deleted_v1': async () => {},
       'card.action.trigger': async (rawData: unknown) => {
         if (managed.stopped) return {}
         const latestCfg = this.botStore.getConfig(botId)
@@ -191,15 +206,38 @@ export class FeishuBotManager {
 
         const evt = rawData as {
           operator?: { open_id?: string }
-          context?: { open_message_id?: string }
+          context?: { open_message_id?: string; open_chat_id?: string }
           action?: { value?: Record<string, unknown> }
         }
         const val = evt?.action?.value
-        if (!val || (val.action !== 'approve' && val.action !== 'reject') || typeof val.token !== 'string') {
+        if (!val || typeof val.action !== 'string') {
           return { toast: { type: 'warning', content: 'Invalid action payload' } }
         }
 
         try {
+          if (val.action === 'followup' && typeof val.prompt === 'string') {
+            const chatId =
+              typeof val.chatId === 'string' && val.chatId
+                ? val.chatId
+                : (evt.context?.open_chat_id ?? '')
+            const chatType: FeishuChatType =
+              val.chatType === 'topic' ? 'topic' : val.chatType === 'group' ? 'group' : 'p2p'
+            return await this.handlers.onCardAction(latestCfg, client, {
+              botId,
+              action: 'followup',
+              prompt: val.prompt,
+              chatId,
+              chatType,
+              ...(typeof val.threadId === 'string' && val.threadId ? { threadId: val.threadId } : {}),
+              operatorOpenId: evt.operator?.open_id ?? '',
+              openMessageId: evt.context?.open_message_id
+            })
+          }
+
+          if ((val.action !== 'approve' && val.action !== 'reject') || typeof val.token !== 'string') {
+            return { toast: { type: 'warning', content: 'Invalid action payload' } }
+          }
+
           return await this.handlers.onCardAction(latestCfg, client, {
             botId,
             action: val.action,

@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
+  DEFAULT_TASK_TIMEOUT_SEC,
   DEFAULT_TRIGGER_RULES,
+  MAX_TASK_TIMEOUT_SEC,
+  MIN_TASK_TIMEOUT_SEC,
   type BotConfig,
   type BotCreateInput,
   type BotSecretMask,
@@ -12,7 +18,14 @@ import { callHostWithRetry } from './hostCall'
 import type { LogStore } from './logStore'
 
 const BOTS_STORAGE_KEY = 'fab:bots:v1'
+const BOTS_META_STORAGE_KEY = 'fab:bots:meta:v1'
 const STATS_STORAGE_KEY = 'fab:stats:v1'
+
+// Orca storage is namespaced by the plugin id (dev-loaded plugins even use a
+// `local.` prefix), so an app update or a dev/installed switch can point the
+// worker at a fresh, empty store. Keep a small 0600 mirror in the user's home
+// directory so bot configuration survives that namespacing change.
+const BOTS_MIRROR_FILE = path.join(os.homedir(), '.feishu-agent-bridge', 'bots.json')
 
 export interface BotSecrets {
   appSecret: string
@@ -62,26 +75,53 @@ export class BotStore {
     return `fab:bot:${botId}:${field}`
   }
 
+  private normalizeConfig(raw: unknown): BotConfig | null {
+    if (!raw || typeof raw !== 'object') return null
+    const cfg = raw as BotConfig
+    if (typeof cfg.id !== 'string' || cfg.id.length === 0) return null
+    const storedTimeout = Number(cfg.timeoutSec)
+    // 120 was the old built-in default. Existing bots otherwise keep timing out
+    // much sooner than the new 10-minute default.
+    const timeoutSec =
+      storedTimeout === 120 || !Number.isFinite(storedTimeout)
+        ? DEFAULT_TASK_TIMEOUT_SEC
+        : Math.min(MAX_TASK_TIMEOUT_SEC, Math.max(MIN_TASK_TIMEOUT_SEC, Math.round(storedTimeout)))
+    return {
+      ...cfg,
+      model: cfg.model ?? '',
+      workspaceId: cfg.workspaceId ?? '',
+      contextDir: cfg.contextDir ?? '',
+      replyFormat: cfg.replyFormat ?? 'card',
+      reactionEnabled: cfg.reactionEnabled ?? true,
+      timeoutSec,
+      triggers: { ...DEFAULT_TRIGGER_RULES, ...(cfg.triggers ?? {}) }
+    }
+  }
+
   async load(): Promise<void> {
+    let storedBots: BotConfig[] = []
+    let storedSavedAt = 0
+
     if (this.orca.host.has('storage.get')) {
       try {
         const res = await callHostWithRetry(() =>
           this.orca.host.call('storage.get', { key: BOTS_STORAGE_KEY })
         )
         if (Array.isArray(res.value)) {
-          for (const raw of res.value) {
-            if (raw && typeof raw === 'object' && typeof (raw as unknown as BotConfig).id === 'string') {
-              const cfg = raw as unknown as BotConfig
-              this.bots.set(cfg.id, {
-                ...cfg,
-                model: cfg.model ?? '',
-                triggers: { ...DEFAULT_TRIGGER_RULES, ...(cfg.triggers ?? {}) }
-              })
-            }
-          }
+          storedBots = res.value as unknown as BotConfig[]
         }
       } catch (err) {
         this.logs.error('store', `Failed to load bots from storage: ${String(err)}`)
+      }
+
+      try {
+        const metaRes = await callHostWithRetry(() =>
+          this.orca.host.call('storage.get', { key: BOTS_META_STORAGE_KEY })
+        )
+        const savedAt = (metaRes.value as { savedAt?: unknown } | null)?.savedAt
+        if (typeof savedAt === 'number' && Number.isFinite(savedAt)) storedSavedAt = savedAt
+      } catch {
+        // Older installs have no meta key; the mirror below still restores them.
       }
 
       try {
@@ -101,6 +141,29 @@ export class BotStore {
       }
     }
 
+    const mirror = await this.readBotsMirror()
+    const useMirror =
+      mirror !== null &&
+      mirror.bots.length > 0 &&
+      (storedBots.length === 0 || mirror.savedAt > storedSavedAt)
+    const source = useMirror ? mirror.bots : storedBots
+
+    for (const raw of source) {
+      const cfg = this.normalizeConfig(raw)
+      if (cfg) this.bots.set(cfg.id, cfg)
+    }
+
+    if (useMirror) {
+      this.logs.info(
+        'store',
+        `Restored ${this.bots.size} bot(s) from ${BOTS_MIRROR_FILE}`
+      )
+      // Re-sync the host store so a later load sees the same snapshot.
+      await this.saveBots().catch((err) => {
+        this.logs.warn('store', `Failed to re-sync restored bots: ${String(err)}`)
+      })
+    }
+
     for (const bot of this.bots.values()) {
       await this.refreshSecretMask(bot.id)
     }
@@ -114,15 +177,63 @@ export class BotStore {
     return st
   }
 
+  private async readBotsMirror(): Promise<{ savedAt: number; bots: BotConfig[] } | null> {
+    try {
+      const raw = await readFile(BOTS_MIRROR_FILE, 'utf8')
+      const parsed = JSON.parse(raw) as { savedAt?: unknown; bots?: unknown }
+      if (!Array.isArray(parsed.bots)) return null
+      return {
+        savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
+        bots: parsed.bots as BotConfig[]
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.logs.warn('store', `Failed to read bot mirror: ${String(err)}`)
+      }
+      return null
+    }
+  }
+
+  private async writeBotsMirror(bots: BotConfig[], savedAt: number): Promise<void> {
+    try {
+      const dir = path.dirname(BOTS_MIRROR_FILE)
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      const tmp = `${BOTS_MIRROR_FILE}.${process.pid}.tmp`
+      await writeFile(
+        tmp,
+        JSON.stringify({ version: 1, savedAt, bots }),
+        { encoding: 'utf8', mode: 0o600 }
+      )
+      await rename(tmp, BOTS_MIRROR_FILE)
+    } catch (err) {
+      this.logs.warn('store', `Failed to write bot mirror: ${String(err)}`)
+    }
+  }
+
   private async saveBots(): Promise<void> {
-    if (!this.orca.host.has('storage.set')) return
-    const list = JSON.parse(JSON.stringify(Array.from(this.bots.values())))
-    await callHostWithRetry(() =>
-      this.orca.host.call('storage.set', {
-        key: BOTS_STORAGE_KEY,
-        value: list as import('orca/worker').JsonValue
-      })
-    )
+    const list = JSON.parse(JSON.stringify(Array.from(this.bots.values()))) as BotConfig[]
+    const savedAt = Date.now()
+
+    if (this.orca.host.has('storage.set')) {
+      try {
+        await callHostWithRetry(() =>
+          this.orca.host.call('storage.set', {
+            key: BOTS_STORAGE_KEY,
+            value: list as unknown as import('orca/worker').JsonValue
+          })
+        )
+        await callHostWithRetry(() =>
+          this.orca.host.call('storage.set', {
+            key: BOTS_META_STORAGE_KEY,
+            value: { savedAt } as unknown as import('orca/worker').JsonValue
+          })
+        )
+      } catch (err) {
+        this.logs.error('store', `Failed to save bots to Orca storage: ${String(err)}`)
+      }
+    }
+
+    await this.writeBotsMirror(list, savedAt)
   }
 
   private async saveStats(): Promise<void> {
@@ -273,11 +384,15 @@ export class BotStore {
       systemPrompt: input.systemPrompt ?? '',
       agentId: input.agentId ?? '',
       model: input.model ?? '',
+      workspaceId: input.workspaceId ?? '',
       cwd: input.cwd ?? '',
+      contextDir: input.contextDir ?? '',
       triggers: { ...DEFAULT_TRIGGER_RULES, ...(input.triggers ?? {}) },
+      replyFormat: input.replyFormat ?? 'card',
+      reactionEnabled: input.reactionEnabled ?? true,
       replyStyle: input.replyStyle ?? 'stream',
       safetyMode: input.safetyMode ?? 'confirm',
-      timeoutSec: input.timeoutSec ?? 120,
+      timeoutSec: input.timeoutSec ?? DEFAULT_TASK_TIMEOUT_SEC,
       maxConcurrency: input.maxConcurrency ?? 2,
       maxHistoryTurns: input.maxHistoryTurns ?? 10,
       createdAt: now,
@@ -314,12 +429,17 @@ export class BotStore {
       appId: input.appId ?? existing.appId,
       enabled: input.enabled ?? existing.enabled,
       systemPrompt: input.systemPrompt ?? existing.systemPrompt,
-      agentId: input.agentId ?? existing.agentId,
+      agentId: input.agentId !== undefined ? input.agentId : existing.agentId,
       model: input.model !== undefined ? input.model : existing.model,
+      workspaceId: input.workspaceId !== undefined ? input.workspaceId : existing.workspaceId,
       cwd: input.cwd ?? existing.cwd,
+      contextDir: input.contextDir !== undefined ? input.contextDir : existing.contextDir,
       triggers: input.triggers
         ? { ...existing.triggers, ...input.triggers }
         : existing.triggers,
+      replyFormat: input.replyFormat ?? existing.replyFormat ?? 'card',
+      reactionEnabled:
+        input.reactionEnabled !== undefined ? input.reactionEnabled : (existing.reactionEnabled ?? true),
       replyStyle: input.replyStyle ?? existing.replyStyle,
       safetyMode: input.safetyMode ?? existing.safetyMode,
       timeoutSec: input.timeoutSec ?? existing.timeoutSec,

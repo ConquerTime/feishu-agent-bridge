@@ -12,6 +12,8 @@ import {
 } from '../src/worker/rules/ruleEngine.ts'
 import { makeSessionKey, SessionStore } from '../src/worker/session/sessionStore.ts'
 import { spawnCli } from '../src/worker/agents/cliRunner.ts'
+import { extractAiFollowUps } from '../src/worker/feishu/followUp.ts'
+import { buildConfirmCard, buildReplyCard } from '../src/worker/feishu/cardBuilder.ts'
 import { validateBotCreateInput, ValidationError } from '../src/shared/validation.ts'
 import { DEFAULT_TRIGGER_RULES, type BotConfig } from '../src/shared/types.ts'
 
@@ -27,8 +29,12 @@ function makeBot(overrides: Partial<BotConfig> = {}): BotConfig {
     systemPrompt: '',
     agentId: 'claude',
     model: '',
+    workspaceId: '',
     cwd: '/tmp',
+    contextDir: '',
     triggers: { ...DEFAULT_TRIGGER_RULES, ...(overrides.triggers ?? {}) },
+    replyFormat: 'card',
+    reactionEnabled: true,
     replyStyle: 'stream',
     safetyMode: 'confirm',
     timeoutSec: 60,
@@ -124,6 +130,8 @@ describe('RuleEngine', () => {
     messageType: 'text',
     rawText: 'hi',
     cleanText: 'hi',
+    attachments: [],
+    isMergeForward: false,
     mentions: [],
     mentionedBot: true,
     createTime: 1
@@ -156,15 +164,12 @@ describe('RuleEngine', () => {
     assert.equal(evaluateTriggerRules(bot, { ...baseMsg, mentionedBot: false }).allowed, false)
   })
 
-  it('parses built-in commands and checks admin permission', () => {
-    assert.deepEqual(parseBuiltinCommand('/help'), { kind: 'help' })
-    assert.deepEqual(parseBuiltinCommand('/reset'), { kind: 'reset' })
-    assert.deepEqual(parseBuiltinCommand('/status'), { kind: 'status' })
-    assert.deepEqual(parseBuiltinCommand('/agent codex'), { kind: 'agent', targetAgent: 'codex' })
-    assert.deepEqual(parseBuiltinCommand('/model gpt-5.4'), {
-      kind: 'model',
-      targetModel: 'gpt-5.4'
-    })
+  it('parses only /new, /stop, /start built-in commands and checks admin permission', () => {
+    assert.deepEqual(parseBuiltinCommand('/new'), { kind: 'new' })
+    assert.deepEqual(parseBuiltinCommand('/stop'), { kind: 'stop' })
+    assert.deepEqual(parseBuiltinCommand('/start'), { kind: 'start' })
+    assert.equal(parseBuiltinCommand('/session new'), null)
+    assert.equal(parseBuiltinCommand('/reset'), null)
     assert.equal(parseBuiltinCommand('hello world'), null)
 
     const bot = makeBot({
@@ -172,6 +177,83 @@ describe('RuleEngine', () => {
     })
     assert.equal(isBotAdmin(bot, 'ou_admin'), true)
     assert.equal(isBotAdmin(bot, 'ou_guest'), false)
+  })
+})
+
+describe('AI follow-up suggestions', () => {
+  it('extracts concise AI-generated suggestions and strips the tag', () => {
+    const parsed = extractAiFollowUps(
+      '已定位到构建失败原因。\n\n<followups>查看具体报错 | 修复 Gradle 依赖 | 重新跑一次构建</followups>'
+    )
+    assert.equal(parsed.cleanText, '已定位到构建失败原因。')
+    assert.deepEqual(parsed.suggestions, ['查看具体报错', '修复 Gradle 依赖', '重新跑一次构建'])
+  })
+
+  it('returns no suggestions when the AI omits the tag (no generic fallback)', () => {
+    const parsed = extractAiFollowUps('这是一个普通回答，不包含快捷入口。')
+    assert.deepEqual(parsed.suggestions, [])
+    assert.equal(parsed.cleanText, '这是一个普通回答，不包含快捷入口。')
+  })
+
+  it('drops generic filler and over-long items', () => {
+    const parsed = extractAiFollowUps(
+      '<followups>继续 | 详细说说 | 查看当前分支的提交记录并生成发布说明</followups>'
+    )
+    assert.deepEqual(parsed.suggestions, [])
+  })
+})
+
+describe('Feishu card structure', () => {
+  it('keeps process notes out of the main body and inside the collapsible panel', () => {
+    const card = JSON.parse(
+      buildReplyCard({
+        title: 'Bot',
+        body: 'final answer',
+        status: 'done',
+        steps: [{ name: 'bash', state: 'completed' }],
+        processNotes: ['Viewed image\n[image]']
+      })
+    ) as {
+      body: { elements: Array<Record<string, unknown>> }
+    }
+    const main = card.body.elements.find((el) => el.element_id === 'main_md') as
+      | { content?: string }
+      | undefined
+    assert.equal(main?.content, 'final answer')
+
+    const panel = card.body.elements.find((el) => el.tag === 'collapsible_panel') as
+      | { header?: { title?: { content?: string } }; elements?: Array<Record<string, unknown>> }
+      | undefined
+    assert.ok(panel)
+    assert.match(panel.header?.title?.content ?? '', /1 条过程/)
+    const notes = panel.elements?.find((el) => el.element_id === 'process_notes_md') as
+      | { content?: string }
+      | undefined
+    assert.match(notes?.content ?? '', /Viewed image/)
+  })
+
+  it('builds a compact confirm card with clear actions', () => {
+    const card = JSON.parse(
+      buildConfirmCard({
+        agentName: 'Pi',
+        model: 'gpt-5.4',
+        workspaceName: 'iLocal',
+        cwd: '/Users/evan/.orca/bots/ilocal',
+        promptPreview: '看看Yoki版本',
+        token: 't',
+        botId: 'b'
+      })
+    ) as {
+      elements: Array<Record<string, unknown>>
+    }
+    assert.equal(card.elements.some((el) => el.tag === 'hr'), true)
+    const action = card.elements.find((el) => el.tag === 'action') as
+      | { actions?: Array<{ text?: { content?: string } }> }
+      | undefined
+    assert.deepEqual(
+      action?.actions?.map((button) => button.text?.content),
+      ['确认执行', '取消']
+    )
   })
 })
 
@@ -248,6 +330,32 @@ describe('Protocol runtime validation', () => {
           domain: 'feishu',
           appId: 'cli_123',
           appSecret: ''
+        }),
+      ValidationError
+    )
+  })
+
+  it('accepts workspaceId/replyFormat and rejects unknown reply formats', () => {
+    const input = validateBotCreateInput({
+      name: 'Bot',
+      domain: 'feishu',
+      appId: 'cli_123',
+      appSecret: 'sec_123',
+      workspaceId: 'repo-id::/tmp/ws',
+      replyFormat: 'markdown',
+      reactionEnabled: false
+    })
+    assert.equal(input.workspaceId, 'repo-id::/tmp/ws')
+    assert.equal(input.replyFormat, 'markdown')
+    assert.equal(input.reactionEnabled, false)
+    assert.throws(
+      () =>
+        validateBotCreateInput({
+          name: 'Bot',
+          domain: 'feishu',
+          appId: 'cli_123',
+          appSecret: 'sec_123',
+          replyFormat: 'html'
         }),
       ValidationError
     )

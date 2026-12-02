@@ -1,4 +1,9 @@
 import type * as Lark from '@larksuiteoapi/node-sdk'
+import type { FeishuChatType } from '../../shared/types'
+import type { AgentProcessStep } from '../agents/types'
+import type { LogStore } from '../store/logStore'
+import { stripStreamingFollowUps } from './followUp'
+import type { UploadedReplyImage } from './outboundMedia'
 
 const MAX_CARD_MARKDOWN_LEN = 24_000
 
@@ -8,72 +13,243 @@ function sleep(ms: number): Promise<void> {
 
 function truncateCardText(text: string): string {
   if (text.length <= MAX_CARD_MARKDOWN_LEN) return text
-  return `${text.slice(0, MAX_CARD_MARKDOWN_LEN - 40)}\n\n… *(truncated)*`
+  return `${text.slice(0, MAX_CARD_MARKDOWN_LEN - 40)}\n\n… *(内容过长已截断)*`
 }
 
-export function buildReplyCard(params: {
+export function formatProcessNotes(notes: string[]): string {
+  if (!notes || notes.length === 0) return ''
+  return notes
+    .map((note, idx) => `**过程 ${idx + 1}**\n${note.trim()}`)
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+export function formatStepsMarkdown(steps: AgentProcessStep[]): string {
+  if (!steps || steps.length === 0) return ''
+  return steps
+    .slice(0, 30)
+    .map((s, idx) => {
+      const icon =
+        s.state === 'completed' || s.state === 'done'
+          ? '✅'
+          : s.state === 'failed' || s.state === 'error'
+            ? '❌'
+            : '🔄'
+      return `${idx + 1}. ${icon} \`${s.name}\` *(${s.state})*`
+    })
+    .join('\n')
+}
+
+export interface FollowUpButtonContext {
+  botId: string
+  chatId: string
+  chatType: FeishuChatType
+  threadId?: string
+  suggestions: string[]
+}
+
+export interface ReplyCardOptions {
   title: string
   body: string
-  status: 'streaming' | 'done' | 'error'
+  status: 'streaming' | 'done' | 'error' | 'cancelled'
+  streamingMode?: boolean
   footer?: string
-}): string {
+  voiceTranscript?: string
+  mergedCount?: number
+  steps?: AgentProcessStep[]
+  /** Earlier assistant messages in the turn; rendered in the collapsible process panel. */
+  processNotes?: string[]
+  images?: UploadedReplyImage[]
+  groupFollowUps?: FollowUpButtonContext
+}
+
+/**
+ * Builds a Feishu Card JSON 2.0 payload supporting CardKit typewriter streaming,
+ * collapsible tool execution panel, uploaded images, and quick follow-up buttons.
+ */
+export function buildReplyCard(params: ReplyCardOptions): string {
   const template =
-    params.status === 'error' ? 'red' : params.status === 'streaming' ? 'blue' : 'green'
-  const elements: Record<string, unknown>[] = [
-    {
-      tag: 'markdown',
-      content: truncateCardText(params.body || '…')
-    }
-  ]
-  if (params.footer) {
+    params.status === 'error'
+      ? 'red'
+      : params.status === 'cancelled'
+        ? 'grey'
+        : params.status === 'streaming'
+          ? 'blue'
+          : 'green'
+
+  const elements: Record<string, unknown>[] = []
+
+  // Context banners (voice ASR transcript or merge_forward summary count)
+  const metaNotes: string[] = []
+  if (params.voiceTranscript) {
+    metaNotes.push(`> 🎙️ **语音识别**：「${params.voiceTranscript}」`)
+  }
+  if (params.mergedCount && params.mergedCount > 0) {
+    metaNotes.push(`> 📚 **已解析合并转发记录**：共 ${params.mergedCount} 条群聊消息`)
+  }
+  if (metaNotes.length > 0) {
     elements.push({
-      tag: 'note',
-      elements: [{ tag: 'plain_text', content: params.footer }]
+      tag: 'markdown',
+      content: metaNotes.join('\n')
     })
   }
+
+  // Collapsible execution trace panel (Card JSON 2.0 `collapsible_panel`).
+  // Earlier assistant messages are process, not the final answer; they live
+  // here instead of being spliced into the user-facing body.
+  const steps = params.steps ?? []
+  const notes = params.processNotes ?? []
+  if (steps.length > 0 || notes.length > 0) {
+    const completedCount = steps.filter(
+      (s) => s.state === 'completed' || s.state === 'done'
+    ).length
+    const summaryParts: string[] = []
+    if (steps.length > 0) summaryParts.push(`${completedCount}/${steps.length} 步`)
+    if (notes.length > 0) summaryParts.push(`${notes.length} 条过程`)
+    const processElements: Record<string, unknown>[] = []
+    if (notes.length > 0) {
+      processElements.push({
+        tag: 'markdown',
+        element_id: 'process_notes_md',
+        content: truncateCardText(formatProcessNotes(notes))
+      })
+    }
+    if (steps.length > 0) {
+      processElements.push({
+        tag: 'markdown',
+        element_id: 'steps_md',
+        content: formatStepsMarkdown(steps)
+      })
+    }
+    elements.push({
+      tag: 'collapsible_panel',
+      element_id: 'steps_panel',
+      expanded: false,
+      header: {
+        title: {
+          tag: 'plain_text',
+          content: `⚡️ 执行过程（${summaryParts.join(' · ')}）`
+        }
+      },
+      border: {
+        color: 'grey',
+        corner_radius: '6px'
+      },
+      vertical_spacing: '6px',
+      padding: '8px 12px 8px 12px',
+      elements: processElements
+    })
+  }
+
+  // Primary Markdown body (`element_id: "main_md"` targeted by CardKit typewriter streaming)
+  elements.push({
+    tag: 'markdown',
+    element_id: 'main_md',
+    content: truncateCardText(params.body || '…')
+  })
+
+  // Agent outbound images
+  if (params.images && params.images.length > 0) {
+    for (const img of params.images) {
+      elements.push({
+        tag: 'img',
+        img_key: img.imageKey,
+        alt: {
+          tag: 'plain_text',
+          content: img.alt || 'Image'
+        },
+        preview: true
+      })
+    }
+  }
+
+  // Group / Topic quick follow-up buttons (P2P uses native `pushFollowUp` bubbles instead)
+  if (
+    params.groupFollowUps &&
+    params.groupFollowUps.suggestions.length > 0 &&
+    params.status === 'done'
+  ) {
+    const gf = params.groupFollowUps
+    elements.push({
+      tag: 'column_set',
+      flex_mode: 'flow',
+      horizontal_spacing: '8px',
+      columns: gf.suggestions.slice(0, 3).map((prompt) => ({
+        tag: 'column',
+        width: 'auto',
+        elements: [
+          {
+            tag: 'button',
+            text: { tag: 'plain_text', content: prompt },
+            type: 'default',
+            size: 'small',
+            behaviors: [
+              {
+                type: 'callback',
+                value: {
+                  action: 'followup',
+                  botId: gf.botId,
+                  chatId: gf.chatId,
+                  chatType: gf.chatType,
+                  ...(gf.threadId ? { threadId: gf.threadId } : {}),
+                  prompt
+                }
+              }
+            ]
+          }
+        ]
+      }))
+    })
+  }
+
+  if (params.footer) {
+    elements.push({
+      tag: 'markdown',
+      content: `<font color='grey'>${params.footer}</font>`
+    })
+  }
+
+  const config: Record<string, unknown> = {
+    wide_screen_mode: true,
+    update_multi: true
+  }
+  if (params.streamingMode !== undefined) {
+    config.streaming_mode = params.streamingMode
+  }
+
   return JSON.stringify({
-    config: { wide_screen_mode: true, update_multi: true },
+    schema: '2.0',
+    config,
     header: {
       template,
       title: { tag: 'plain_text', content: params.title }
     },
-    elements
+    body: {
+      elements
+    }
   })
 }
 
 export function buildConfirmCard(params: {
-  botName: string
   agentName: string
+  model?: string
+  workspaceName?: string
   cwd: string
   promptPreview: string
   token: string
   botId: string
   resolved?: 'approved' | 'rejected' | 'expired'
 }): string {
-  const headerTemplate =
-    params.resolved === 'approved'
-      ? 'green'
-      : params.resolved === 'rejected' || params.resolved === 'expired'
-        ? 'grey'
-        : 'orange'
-
-  const headerTitle =
-    params.resolved === 'approved'
-      ? `${params.botName} · Approved`
-      : params.resolved === 'rejected'
-        ? `${params.botName} · Cancelled`
-        : params.resolved === 'expired'
-          ? `${params.botName} · Expired`
-          : `${params.botName} · Execution Confirmation`
+  // Keep this card deliberately small: one metadata line, a divider, the task,
+  // and two buttons. No header, fields, or explanatory note.
+  const location = params.cwd || params.workspaceName || '(default)'
+  const meta = [`**${params.agentName || 'Agent'}**`, `\`${location}\``]
+  if (params.model?.trim()) meta.push(`\`${params.model.trim()}\``)
 
   const elements: Record<string, unknown>[] = [
-    {
-      tag: 'markdown',
-      content:
-        `**Agent**: \`${params.agentName}\`\n` +
-        `**Workspace**: \`${params.cwd || '(default)'}\`\n` +
-        `**Task**:\n> ${params.promptPreview.replace(/\n/g, '\n> ')}`
-    }
+    { tag: 'markdown', content: meta.join('  ·  ') },
+    { tag: 'hr' },
+    { tag: 'markdown', content: params.promptPreview || '（空任务）' }
   ]
 
   if (!params.resolved) {
@@ -82,31 +258,33 @@ export function buildConfirmCard(params: {
       actions: [
         {
           tag: 'button',
-          text: { tag: 'plain_text', content: 'Approve & Run' },
+          text: { tag: 'plain_text', content: '确认执行' },
           type: 'primary',
           value: { action: 'approve', token: params.token, botId: params.botId }
         },
         {
           tag: 'button',
-          text: { tag: 'plain_text', content: 'Cancel' },
+          text: { tag: 'plain_text', content: '取消' },
           type: 'danger',
           value: { action: 'reject', token: params.token, botId: params.botId }
         }
       ]
     })
   } else {
+    const statusText =
+      params.resolved === 'approved'
+        ? '✅ 已批准'
+        : params.resolved === 'rejected'
+          ? '🚫 已取消'
+          : '⌛ 已过期'
     elements.push({
       tag: 'note',
-      elements: [{ tag: 'plain_text', content: `Status: ${params.resolved}` }]
+      elements: [{ tag: 'plain_text', content: statusText }]
     })
   }
 
   return JSON.stringify({
     config: { wide_screen_mode: true, update_multi: true },
-    header: {
-      template: headerTemplate,
-      title: { tag: 'plain_text', content: headerTitle }
-    },
     elements
   })
 }
@@ -122,7 +300,8 @@ async function withFeishuRetry<T>(fn: () => Promise<T>, maxAttempts = 4): Promis
     } catch (err) {
       attempt += 1
       const msg = err instanceof Error ? err.message : String(err)
-      const isRateLimit = msg.includes('99991400') || msg.includes('429') || msg.includes('frequency')
+      const isRateLimit =
+        msg.includes('99991400') || msg.includes('429') || msg.includes('frequency')
       if (isRateLimit && attempt < maxAttempts) {
         await sleep(500 * Math.pow(2, attempt - 1))
         continue
@@ -196,4 +375,333 @@ export async function patchCardMessage(
       data: { content: cardJson }
     })
   )
+}
+
+/**
+ * Sends a clean borderless Feishu rich-text (`post`) bubble with native `md` Markdown rendering
+ * and inline `img` blocks (no card header or border).
+ */
+export async function sendMarkdownBubbleReply(
+  client: Lark.Client,
+  params: {
+    chatId: string
+    replyToMessageId?: string
+    replyInThread?: boolean
+    markdown: string
+    voiceTranscript?: string
+    mergedCount?: number
+    images?: UploadedReplyImage[]
+  }
+): Promise<string | undefined> {
+  const prefixLines: string[] = []
+  if (params.voiceTranscript) {
+    prefixLines.push(`> 🎙️ 语音识别：「${params.voiceTranscript}」`)
+  }
+  if (params.mergedCount && params.mergedCount > 0) {
+    prefixLines.push(`> 📚 已解析合并转发记录：共 ${params.mergedCount} 条消息`)
+  }
+  const fullMd = [...prefixLines, truncateCardText(params.markdown || '…')].join('\n\n')
+
+  const paragraphs: Array<Array<Record<string, unknown>>> = [[{ tag: 'md', text: fullMd }]]
+  for (const img of params.images ?? []) {
+    paragraphs.push([{ tag: 'img', image_key: img.imageKey }])
+  }
+
+  const content = JSON.stringify({
+    zh_cn: {
+      content: paragraphs
+    }
+  })
+
+  if (params.replyToMessageId) {
+    const res = await withFeishuRetry(() =>
+      client.im.v1.message.reply({
+        path: { message_id: params.replyToMessageId! },
+        data: {
+          msg_type: 'post',
+          content,
+          ...(params.replyInThread ? { reply_in_thread: true } : {})
+        }
+      })
+    )
+    return res?.data?.message_id
+  }
+  const res = await withFeishuRetry(() =>
+    client.im.v1.message.create({
+      params: { receive_id_type: 'chat_id' },
+      data: { receive_id: params.chatId, msg_type: 'post', content }
+    })
+  )
+  return res?.data?.message_id
+}
+
+function markdownToPlainText(md: string): string {
+  return md
+    .replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, code: string) => code.trim())
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1 ($2)')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/^>\s?/gm, '')
+    .trim()
+}
+
+/**
+ * Sends a plain-text chat bubble (`msg_type: 'text'`) plus any uploaded images (`msg_type: 'image'`).
+ */
+export async function sendPlainTextBubbleReply(
+  client: Lark.Client,
+  params: {
+    chatId: string
+    replyToMessageId?: string
+    replyInThread?: boolean
+    text: string
+    voiceTranscript?: string
+    images?: UploadedReplyImage[]
+  }
+): Promise<string | undefined> {
+  const plain = markdownToPlainText(params.text)
+  const fullText = params.voiceTranscript
+    ? `🎙️ 语音识别：「${params.voiceTranscript}」\n\n${plain}`
+    : plain
+
+  let lastMsgId = await sendTextReply(client, {
+    chatId: params.chatId,
+    replyToMessageId: params.replyToMessageId,
+    replyInThread: params.replyInThread,
+    text: truncateCardText(fullText || '…')
+  })
+
+  // Return the truly latest message id: Feishu only accepts quick-reply
+  // bubbles on the newest bot message, so a trailing image must win.
+  for (const img of params.images ?? []) {
+    const imgContent = JSON.stringify({ image_key: img.imageKey })
+    if (params.replyToMessageId) {
+      const res = await withFeishuRetry(() =>
+        client.im.v1.message.reply({
+          path: { message_id: params.replyToMessageId! },
+          data: {
+            msg_type: 'image',
+            content: imgContent,
+            ...(params.replyInThread ? { reply_in_thread: true } : {})
+          }
+        })
+      )
+      if (res?.data?.message_id) lastMsgId = res.data.message_id
+    } else {
+      const res = await withFeishuRetry(() =>
+        client.im.v1.message.create({
+          params: { receive_id_type: 'chat_id' },
+          data: { receive_id: params.chatId, msg_type: 'image', content: imgContent }
+        })
+      )
+      if (res?.data?.message_id) lastMsgId = res.data.message_id
+    }
+  }
+
+  return lastMsgId
+}
+
+/**
+ * Manages a live Feishu CardKit 2.0 streaming session (`cardkit.v1.card.create` +
+ * `cardElement.content` typewriter updates + `card.update` finalization), with automatic
+ * fallback to `im.v1.message.patch` when `cardkit:card:write` is not granted on the app.
+ */
+export class StreamingCardSession {
+  private readonly client: Lark.Client
+  private readonly logs: LogStore
+  private readonly botId: string
+  private cardId?: string
+  private messageId?: string
+  private seq = 0
+  private chain: Promise<void> = Promise.resolve()
+  private lastStreamAt = 0
+  private closed = false
+
+  constructor(params: { client: Lark.Client; logs: LogStore; botId: string }) {
+    this.client = params.client
+    this.logs = params.logs
+    this.botId = params.botId
+  }
+
+  get sentMessageId(): string | undefined {
+    return this.messageId
+  }
+
+  async start(params: {
+    chatId: string
+    replyToMessageId?: string
+    replyInThread?: boolean
+    title: string
+    initialBody: string
+    footer?: string
+    voiceTranscript?: string
+    mergedCount?: number
+  }): Promise<string | undefined> {
+    const initialJson = buildReplyCard({
+      title: params.title,
+      body: params.initialBody,
+      status: 'streaming',
+      streamingMode: true,
+      footer: params.footer,
+      voiceTranscript: params.voiceTranscript,
+      mergedCount: params.mergedCount
+    })
+
+    // Try CardKit 2.0 entity creation first for native typewriter streaming
+    try {
+      const cardRes = await this.client.cardkit.v1.card.create({
+        data: {
+          type: 'card_json',
+          data: initialJson
+        }
+      })
+      const createdCardId = cardRes?.data?.card_id
+      if (createdCardId) {
+        this.cardId = createdCardId
+        const refContent = JSON.stringify({
+          type: 'card',
+          data: { card_id: createdCardId }
+        })
+        this.messageId = await sendCardReply(this.client, {
+          chatId: params.chatId,
+          replyToMessageId: params.replyToMessageId,
+          replyInThread: params.replyInThread,
+          cardJson: refContent
+        })
+        return this.messageId
+      }
+    } catch (err) {
+      this.logs.info(
+        'feishu',
+        `CardKit 2.0 unavailable (${err instanceof Error ? err.message : String(err)}); using standard card patch`,
+        this.botId
+      )
+    }
+
+    // Fallback: send standard interactive Card 2.0 directly
+    const fallbackJson = buildReplyCard({
+      title: params.title,
+      body: params.initialBody,
+      status: 'streaming',
+      footer: params.footer,
+      voiceTranscript: params.voiceTranscript,
+      mergedCount: params.mergedCount
+    })
+    this.messageId = await sendCardReply(this.client, {
+      chatId: params.chatId,
+      replyToMessageId: params.replyToMessageId,
+      replyInThread: params.replyInThread,
+      cardJson: fallbackJson
+    })
+    return this.messageId
+  }
+
+  pushStreamUpdate(params: {
+    title: string
+    text: string
+    steps: AgentProcessStep[]
+    notes?: string[]
+    waitingForInput?: boolean
+    footer?: string
+    voiceTranscript?: string
+    mergedCount?: number
+  }): void {
+    if (this.closed) return
+    const now = Date.now()
+    const minInterval = this.cardId ? 260 : 850
+    if (now - this.lastStreamAt < minInterval && !params.waitingForInput) {
+      return
+    }
+    this.lastStreamAt = now
+
+    let liveContent = stripStreamingFollowUps(params.text)
+    if (!liveContent) {
+      if (params.steps.length > 0) {
+        const latest = params.steps[params.steps.length - 1]!
+        liveContent = `⏳ 正在执行工具 \`${latest.name}\`（已完成 ${params.steps.filter((s) => s.state === 'completed' || s.state === 'done').length}/${params.steps.length} 步）…`
+      } else {
+        liveContent = '正在调度 Orca 智能体…'
+      }
+    }
+    if (params.waitingForInput) {
+      liveContent = `${liveContent}\n\n⏳ *(智能体正在等待 Orca 窗口内确认或输入…)*`
+    }
+
+    const contentToStream = truncateCardText(liveContent)
+
+    this.chain = this.chain
+      .then(async () => {
+        if (this.closed) return
+        if (this.cardId) {
+          this.seq += 1
+          const currentSeq = this.seq
+          await this.client.cardkit.v1.cardElement.content({
+            path: { card_id: this.cardId, element_id: 'main_md' },
+            data: {
+              content: contentToStream,
+              sequence: currentSeq
+            }
+          })
+        } else if (this.messageId) {
+          await patchCardMessage(
+            this.client,
+            this.messageId,
+            buildReplyCard({
+              title: params.title,
+              body: contentToStream,
+              status: 'streaming',
+              footer: params.footer,
+              voiceTranscript: params.voiceTranscript,
+              mergedCount: params.mergedCount,
+              steps: params.steps,
+              processNotes: params.notes
+            })
+          )
+        }
+      })
+      .catch(() => undefined)
+  }
+
+  async finalize(options: ReplyCardOptions): Promise<string | undefined> {
+    this.closed = true
+    await this.chain.catch(() => undefined)
+
+    const finalJson = buildReplyCard({
+      ...options,
+      streamingMode: false
+    })
+
+    if (this.cardId) {
+      try {
+        this.seq += 1
+        await withFeishuRetry(() =>
+          this.client.cardkit.v1.card.update({
+            path: { card_id: this.cardId! },
+            data: {
+              card: {
+                type: 'card_json',
+                data: finalJson
+              },
+              sequence: this.seq
+            }
+          })
+        )
+        return this.messageId
+      } catch (err) {
+        this.logs.warn(
+          'feishu',
+          `CardKit finalize failed (${String(err)}), attempting message.patch fallback`,
+          this.botId
+        )
+      }
+    }
+
+    if (this.messageId) {
+      await patchCardMessage(this.client, this.messageId, finalJson)
+    }
+    return this.messageId
+  }
 }

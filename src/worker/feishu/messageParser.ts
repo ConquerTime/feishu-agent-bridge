@@ -6,6 +6,13 @@ export interface FeishuMention {
   name?: string
 }
 
+export interface FeishuInboundAttachment {
+  kind: 'image' | 'audio' | 'file'
+  fileKey: string
+  fileName?: string
+  durationMs?: number
+}
+
 export interface ParsedFeishuMessage {
   messageId: string
   chatId: string
@@ -16,6 +23,8 @@ export interface ParsedFeishuMessage {
   messageType: string
   rawText: string
   cleanText: string
+  attachments: FeishuInboundAttachment[]
+  isMergeForward: boolean
   mentions: FeishuMention[]
   mentionedBot: boolean
   createTime: number
@@ -51,12 +60,20 @@ interface PostElement {
   text?: string
   href?: string
   user_name?: string
+  image_key?: string
+  file_key?: string
+  file_name?: string
   code?: string
 }
 
-function extractPostParagraphs(paragraphs: unknown): string {
-  if (!Array.isArray(paragraphs)) return ''
+function extractPostContent(paragraphs: unknown): {
+  text: string
+  attachments: FeishuInboundAttachment[]
+} {
+  if (!Array.isArray(paragraphs)) return { text: '', attachments: [] }
   const lines: string[] = []
+  const attachments: FeishuInboundAttachment[] = []
+
   for (const para of paragraphs) {
     if (!Array.isArray(para)) continue
     const parts: string[] = []
@@ -71,6 +88,14 @@ function extractPostParagraphs(paragraphs: unknown): string {
         parts.push(`@${el.user_name}`)
       } else if (el.tag === 'code_block' && typeof el.text === 'string') {
         parts.push(`\n\`\`\`\n${el.text}\n\`\`\`\n`)
+      } else if (el.tag === 'img' && typeof el.image_key === 'string' && el.image_key) {
+        attachments.push({ kind: 'image', fileKey: el.image_key })
+      } else if (el.tag === 'media' && typeof el.file_key === 'string' && el.file_key) {
+        attachments.push({
+          kind: 'file',
+          fileKey: el.file_key,
+          ...(typeof el.file_name === 'string' ? { fileName: el.file_name } : {})
+        })
       } else if (typeof el.text === 'string') {
         parts.push(el.text)
       }
@@ -78,40 +103,113 @@ function extractPostParagraphs(paragraphs: unknown): string {
     const line = parts.join('').trim()
     if (line.length > 0) lines.push(line)
   }
-  return lines.join('\n')
+  return { text: lines.join('\n'), attachments }
 }
 
-export function extractTextFromContent(messageType: string, contentJson: string): string {
-  if (!contentJson) return ''
+export function parseContentPayload(
+  messageType: string,
+  contentJson: string
+): {
+  text: string
+  attachments: FeishuInboundAttachment[]
+  isMergeForward: boolean
+} {
+  if (messageType === 'merge_forward') {
+    return { text: '', attachments: [], isMergeForward: true }
+  }
+  if (!contentJson) {
+    return { text: '', attachments: [], isMergeForward: false }
+  }
+
   let parsed: Record<string, unknown>
   try {
     parsed = JSON.parse(contentJson) as Record<string, unknown>
   } catch {
-    return contentJson.trim()
+    return { text: contentJson.trim(), attachments: [], isMergeForward: false }
   }
 
   if (messageType === 'text') {
-    return typeof parsed.text === 'string' ? parsed.text : ''
+    return {
+      text: typeof parsed.text === 'string' ? parsed.text : '',
+      attachments: [],
+      isMergeForward: false
+    }
+  }
+
+  if (messageType === 'image') {
+    const imageKey = typeof parsed.image_key === 'string' ? parsed.image_key.trim() : ''
+    return {
+      text: '',
+      attachments: imageKey ? [{ kind: 'image', fileKey: imageKey }] : [],
+      isMergeForward: false
+    }
+  }
+
+  if (messageType === 'audio') {
+    const fileKey = typeof parsed.file_key === 'string' ? parsed.file_key.trim() : ''
+    const durationMs =
+      typeof parsed.duration === 'number'
+        ? parsed.duration
+        : typeof parsed.duration === 'string'
+          ? Number(parsed.duration) || undefined
+          : undefined
+    return {
+      text: '',
+      attachments: fileKey
+        ? [{ kind: 'audio', fileKey, ...(durationMs ? { durationMs } : {}) }]
+        : [],
+      isMergeForward: false
+    }
+  }
+
+  if (messageType === 'file' || messageType === 'media') {
+    const fileKey = typeof parsed.file_key === 'string' ? parsed.file_key.trim() : ''
+    const fileName = typeof parsed.file_name === 'string' ? parsed.file_name.trim() : undefined
+    return {
+      text: '',
+      attachments: fileKey
+        ? [{ kind: 'file', fileKey, ...(fileName ? { fileName } : {}) }]
+        : [],
+      isMergeForward: false
+    }
   }
 
   if (messageType === 'post') {
-    // Feishu post can be either { title, content: [[...]] } or { zh_cn: { title, content }, en_us: ... }
-    const candidate =
-      Array.isArray(parsed.content)
-        ? parsed
-        : (parsed.zh_cn as Record<string, unknown> | undefined) ??
-          (parsed.en_us as Record<string, unknown> | undefined) ??
-          (Object.values(parsed).find(
-            (v) => v && typeof v === 'object' && Array.isArray((v as Record<string, unknown>).content)
-          ) as Record<string, unknown> | undefined)
+    const candidate = Array.isArray(parsed.content)
+      ? parsed
+      : ((parsed.zh_cn as Record<string, unknown> | undefined) ??
+        (parsed.en_us as Record<string, unknown> | undefined) ??
+        (Object.values(parsed).find(
+          (v) =>
+            v && typeof v === 'object' && Array.isArray((v as Record<string, unknown>).content)
+        ) as Record<string, unknown> | undefined))
 
-    if (!candidate) return ''
+    if (!candidate) return { text: '', attachments: [], isMergeForward: false }
     const title = typeof candidate.title === 'string' ? candidate.title.trim() : ''
-    const body = extractPostParagraphs(candidate.content)
-    return title ? `${title}\n${body}`.trim() : body
+    const { text: body, attachments } = extractPostContent(candidate.content)
+    return {
+      text: title ? `${title}\n${body}`.trim() : body,
+      attachments,
+      isMergeForward: false
+    }
   }
 
-  return ''
+  if (messageType === 'interactive') {
+    const title =
+      typeof (parsed.header as { title?: { content?: unknown } } | undefined)?.title?.content ===
+      'string'
+        ? ((parsed.header as { title: { content: string } }).title.content || '').trim()
+        : typeof parsed.title === 'string'
+          ? parsed.title.trim()
+          : ''
+    return { text: title ? `[卡片: ${title}]` : '[交互卡片]', attachments: [], isMergeForward: false }
+  }
+
+  return { text: '', attachments: [], isMergeForward: false }
+}
+
+export function extractTextFromContent(messageType: string, contentJson: string): string {
+  return parseContentPayload(messageType, contentJson).text
 }
 
 export function stripMentionPlaceholders(text: string, mentions: FeishuMention[]): string {
@@ -123,7 +221,7 @@ export function stripMentionPlaceholders(text: string, mentions: FeishuMention[]
   }
   // Remove leftover @_user_N tokens if any
   out = out.replace(/@_user_\d+/g, '')
-  return out.replace(/\s+/g, ' ').trim()
+  return out.replace(/[ \t]+/g, ' ').trim()
 }
 
 export function parseFeishuMessageEvent(
@@ -146,7 +244,10 @@ export function parseFeishuMessageEvent(
   }
 
   const messageType = msg.message_type || 'text'
-  const rawText = extractTextFromContent(messageType, msg.content || '')
+  const { text: rawText, attachments, isMergeForward } = parseContentPayload(
+    messageType,
+    msg.content || ''
+  )
   const mentions: FeishuMention[] = (msg.mentions ?? [])
     .filter((m) => Boolean(m))
     .map((m) => ({
@@ -156,7 +257,7 @@ export function parseFeishuMessageEvent(
     }))
 
   // Display names and mention placeholder positions are not stable identities.
-  const mentionedBot = Boolean(botOpenId) && mentions.some(m => m.openId === botOpenId)
+  const mentionedBot = Boolean(botOpenId) && mentions.some((m) => m.openId === botOpenId)
 
   const cleanText = stripMentionPlaceholders(rawText, mentions)
   const rawThreadId =
@@ -179,6 +280,8 @@ export function parseFeishuMessageEvent(
     messageType,
     rawText,
     cleanText,
+    attachments,
+    isMergeForward,
     mentions,
     mentionedBot,
     createTime
