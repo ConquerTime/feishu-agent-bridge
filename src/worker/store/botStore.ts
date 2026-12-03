@@ -89,6 +89,7 @@ export class BotStore {
     return {
       ...cfg,
       model: cfg.model ?? '',
+      environment: cfg.environment?.trim() || 'local',
       workspaceId: cfg.workspaceId ?? '',
       contextDir: cfg.contextDir ?? '',
       replyFormat: cfg.replyFormat ?? 'card',
@@ -384,6 +385,7 @@ export class BotStore {
       systemPrompt: input.systemPrompt ?? '',
       agentId: input.agentId ?? '',
       model: input.model ?? '',
+      environment: input.environment?.trim() || 'local',
       workspaceId: input.workspaceId ?? '',
       cwd: input.cwd ?? '',
       contextDir: input.contextDir ?? '',
@@ -431,6 +433,7 @@ export class BotStore {
       systemPrompt: input.systemPrompt ?? existing.systemPrompt,
       agentId: input.agentId !== undefined ? input.agentId : existing.agentId,
       model: input.model !== undefined ? input.model : existing.model,
+      environment: input.environment !== undefined ? (input.environment.trim() || 'local') : (existing.environment || 'local'),
       workspaceId: input.workspaceId !== undefined ? input.workspaceId : existing.workspaceId,
       cwd: input.cwd ?? existing.cwd,
       contextDir: input.contextDir !== undefined ? input.contextDir : existing.contextDir,

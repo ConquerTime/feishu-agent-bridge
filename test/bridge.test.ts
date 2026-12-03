@@ -29,6 +29,7 @@ function makeBot(overrides: Partial<BotConfig> = {}): BotConfig {
     systemPrompt: '',
     agentId: 'claude',
     model: '',
+    environment: 'local',
     workspaceId: '',
     cwd: '/tmp',
     contextDir: '',

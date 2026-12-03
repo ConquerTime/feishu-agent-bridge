@@ -350,10 +350,12 @@ export class MessagePipeline {
     }
 
     const wsInfo = await readWorkspaceDefaults(this.orca)
+    const botEnv = bot.environment?.trim() || 'local'
+    const envWorkspaces = wsInfo.workspaces.filter((w) => (w.environment || 'local') === botEnv)
     const workspaceId = bot.workspaceId.trim()
     const matchedWs = workspaceId
-      ? wsInfo.workspaces.find((w) => w.id === workspaceId)
-      : wsInfo.workspaces.find((w) => w.id === wsInfo.defaultWorkspaceId)
+      ? envWorkspaces.find((w) => w.id === workspaceId)
+      : envWorkspaces.find((w) => w.id === wsInfo.defaultWorkspaceId) ?? envWorkspaces[0]
 
     // A bound workspace that disappeared must fail loudly. Falling back to the
     // active directory would silently run in the wrong workspace.
@@ -362,16 +364,16 @@ export class MessagePipeline {
         chatId: params.chatId,
         replyToMessageId: params.replyToMessageId,
         replyInThread,
-        text: `绑定的 Orca 工作区当前不可用（${workspaceId}）。请在面板「工作区与 Agent」中重新选择，或发送 /start 查看当前绑定。`
+        text: `绑定的 Orca 工作区当前不可用（${botEnv} / ${workspaceId}）。请在面板「Agent 与触发」中确认服务器已连接并重新选择工作区。`
       })
       return
     }
 
     const cwd = matchedWs?.path || bot.cwd.trim() || wsInfo.defaultCwd
     // Inherit the workspace's creation-time agent unless the bot explicitly
-    // overrides it. `member` exists only for Orca-installed agents.
+    // overrides it.
     const inheritedAgent =
-      matchedWs?.defaultAgentId && this.agents.getAdapter(matchedWs.defaultAgentId)
+      matchedWs?.defaultAgentId && (botEnv !== 'local' || this.agents.getAdapter(matchedWs.defaultAgentId))
         ? matchedWs.defaultAgentId
         : ''
     const resolvedAgentHint =
@@ -531,10 +533,12 @@ export class MessagePipeline {
   async sessionOptions(bot: BotConfig, sessionKey: string) {
     const rec = this.sessions.get(bot.id, sessionKey)
     const wsInfo = await readWorkspaceDefaults(this.orca)
+    const botEnv = bot.environment?.trim() || 'local'
+    const envWorkspaces = wsInfo.workspaces.filter((w) => (w.environment || 'local') === botEnv)
     const workspaceId = bot.workspaceId.trim()
     const matchedWs = workspaceId
-      ? wsInfo.workspaces.find((w) => w.id === workspaceId)
-      : wsInfo.workspaces.find((w) => w.id === wsInfo.defaultWorkspaceId)
+      ? envWorkspaces.find((w) => w.id === workspaceId)
+      : envWorkspaces.find((w) => w.id === wsInfo.defaultWorkspaceId) ?? envWorkspaces[0]
     const cwd = matchedWs?.path || bot.cwd.trim() || wsInfo.defaultCwd
     const inheritedAgent =
       matchedWs?.defaultAgentId && this.agents.getAdapter(matchedWs.defaultAgentId)
@@ -545,7 +549,8 @@ export class MessagePipeline {
       workspaceId || undefined,
       cwd,
       agent || undefined,
-      matchedWs?.selector
+      matchedWs?.selector,
+      botEnv
     )
     return chats.filter((c) => !this.sessions.isBoundElsewhere(c.id, bot.id, sessionKey))
   }
@@ -1098,6 +1103,7 @@ export class MessagePipeline {
           systemPrompt: buildContextPrompt(params.bot),
           injectSystemPrompt,
           model: params.model,
+          environment: params.bot.environment?.trim() || 'local',
           workspaceId: params.workspaceId,
           workspaceSelector: params.workspaceSelector,
           workspaceName: params.workspaceName,

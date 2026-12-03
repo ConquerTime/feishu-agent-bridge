@@ -2,6 +2,16 @@
 
 All notable changes to **Feishu Agent Bridge** will be documented in this file.
 
+## [0.3.1] - 2026-12-03
+
+### Added
+- Remote & SSH Orca environment support: choose `local` or any connected Orca SSH/remote environment per bot, automatically listing its remote workspaces and Bot Homes (e.g. `Bots / iServer`) and routing all launch/follow-up/session commands through `--environment <env>`.
+
+### Fixed
+- Terminal-mode agents without transcripts (e.g. Antigravity CLI in terminal surface) no longer hang on "Connecting to Orca session…": completion now falls back to `lastAssistantMessage` from `orca agent show`.
+- Follow-up messages to terminal-mode agents now address the terminal handle (`term_...`) instead of `orca_session_id:...`, and remote follow-ups relay via local CLI `--environment <env>` without requiring `orca` CLI on the remote host.
+- Fixed `Ctrl+S` / `Cmd+S` in the plugin panel saving a stale draft closure and discarding newly typed input.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

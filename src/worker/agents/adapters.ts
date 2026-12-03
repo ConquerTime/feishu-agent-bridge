@@ -66,6 +66,7 @@ export class OrcaAgentAdapter implements AgentAdapter {
       botName: task.orcaContext?.botName ?? 'Feishu',
       chatType: task.orcaContext?.chatType,
       threadId: task.orcaContext?.threadId,
+      environment: task.environment,
       workspaceId: task.workspaceId,
       workspaceSelector: task.workspaceSelector,
       workspaceName: task.workspaceName,

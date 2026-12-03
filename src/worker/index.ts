@@ -118,11 +118,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   orca.panels.handle('bridge.getState', async (): Promise<BridgeSnapshot> => {
     capabilities = await probeHostCapabilities(orca)
-    const { defaultWorkspaceId, defaultCwd, workspaces } = await readWorkspaceDefaults(orca)
+    const { environments, defaultWorkspaceId, defaultCwd, workspaces } = await readWorkspaceDefaults(orca)
     return jsonClean({
       bots: botStore.listConfigs().map((c) => toBotView(c.id)),
       agents: agentRegistry.listCached(),
       capabilities,
+      environments,
       defaultWorkspaceId,
       defaultCwd,
       workspaces,
@@ -158,7 +159,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const updated = await botStore.update(input)
     if (
       before &&
-      (before.workspaceId !== updated.workspaceId || before.agentId !== updated.agentId)
+      (before.environment !== updated.environment ||
+        before.workspaceId !== updated.workspaceId ||
+        before.agentId !== updated.agentId)
     ) {
       await sessionStore.clearAllOrcaBindingsForBot(updated.id)
       orca.panels.post('bridge.sessionsUpdated', {

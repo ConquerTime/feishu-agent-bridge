@@ -5,6 +5,7 @@ import {
   type AgentInfo,
   type BotCreateInput,
   type FeishuDomain,
+  type OrcaEnvironmentOption,
   type QrAuthStartResult,
   type SafetyMode,
   type TestConnectionResult,
@@ -19,6 +20,7 @@ interface AddBotWizardProps {
   t: Dictionary
   locale: Locale
   agents: AgentInfo[]
+  environments: OrcaEnvironmentOption[]
   workspaces: WorkspaceOption[]
   defaultWorkspaceId: string
   defaultCwd: string
@@ -31,6 +33,7 @@ export function AddBotWizard({
   t,
   locale,
   agents,
+  environments,
   workspaces,
   defaultWorkspaceId,
   defaultCwd,
@@ -67,6 +70,7 @@ export function AddBotWizard({
     locale === 'zh' ? DEFAULT_SYSTEM_PROMPT_ZH : DEFAULT_SYSTEM_PROMPT_EN
   )
   const [contextDir, setContextDir] = useState('')
+  const [environment, setEnvironment] = useState('local')
   // Empty means: inherit the selected workspace's creation-time agent.
   const [workspaceId, setWorkspaceId] = useState(defaultWorkspaceId)
   const [agentId, setAgentId] = useState('')
@@ -77,9 +81,14 @@ export function AddBotWizard({
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
 
+  const envWorkspaces = useMemo(
+    () => workspaces.filter((w) => (w.environment || 'local') === (environment || 'local')),
+    [workspaces, environment]
+  )
+
   const selectedWorkspace = useMemo(
-    () => workspaces.find((w) => w.id === workspaceId),
-    [workspaces, workspaceId]
+    () => envWorkspaces.find((w) => w.id === workspaceId) ?? workspaces.find((w) => w.id === workspaceId),
+    [envWorkspaces, workspaces, workspaceId]
   )
 
   const startQrSession = async (targetDomain: FeishuDomain) => {
@@ -197,6 +206,7 @@ export function AddBotWizard({
         contextDir: contextDir.trim(),
         agentId,
         model: model.trim(),
+        environment: environment || 'local',
         workspaceId,
         cwd: workspaceId ? (selectedWorkspace?.path ?? defaultCwd) : '',
         reactionEnabled,
@@ -489,6 +499,34 @@ export function AddBotWizard({
             </div>
 
             <div class="fab-field">
+              <label class="fab-label">{t.environmentLabel}</label>
+              <select
+                class="fab-select"
+                value={environment}
+                onChange={(e) => {
+                  const nextEnv = e.currentTarget.value || 'local'
+                  setEnvironment(nextEnv)
+                  const nextList = workspaces.filter((w) => (w.environment || 'local') === nextEnv)
+                  const first = nextList.find((w) => w.isActive) ?? nextList[0]
+                  setWorkspaceId(first?.id ?? '')
+                  setAgentId('')
+                }}
+              >
+                {(environments.length > 0
+                  ? environments
+                  : [{ id: 'local', name: 'local', kind: 'local' as const, connected: true }]
+                ).map((env) => (
+                  <option key={env.id} value={env.id}>
+                    {env.id === 'local'
+                      ? t.environmentLocal
+                      : `${env.name} (${env.kind === 'ssh' ? t.environmentSsh : t.environmentRemote} · ${env.connected ? t.environmentConnected : t.environmentOffline})`}
+                  </option>
+                ))}
+              </select>
+              <span class="fab-hint">{t.environmentHint}</span>
+            </div>
+
+            <div class="fab-field">
               <label class="fab-label">{t.workspaceLabel}</label>
               <select
                 class="fab-select"
@@ -496,7 +534,7 @@ export function AddBotWizard({
                 onChange={(e) => setWorkspaceId(e.currentTarget.value)}
               >
                 <option value="">{t.followActiveWorkspace}</option>
-                {workspaces.map((ws) => (
+                {envWorkspaces.map((ws) => (
                   <option key={ws.id} value={ws.id}>
                     {ws.project ? `${ws.project} / ` : ''}
                     {ws.name}

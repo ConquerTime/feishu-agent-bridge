@@ -549,6 +549,13 @@ var zh = {
   agentReadOnlySupported: "\u901A\u8FC7 Orca Runtime \u5728\u76EE\u6807\u5DE5\u4F5C\u533A\u521B\u5EFA\u5E76\u540C\u6B65\u4F1A\u8BDD",
   agentReadOnlyUnsupported: "\u63D2\u4EF6\u4E0D\u5F3A\u5236\u53EA\u8BFB\u6C99\u7BB1",
   pickWorkspace: "\u4ECE Orca \u5DE5\u4F5C\u533A\u9009\u62E9\u2026",
+  environmentLabel: "\u8FD0\u884C\u73AF\u5883 / \u670D\u52A1\u5668",
+  environmentLocal: "\u672C\u673A (local)",
+  environmentSsh: "SSH \u670D\u52A1\u5668",
+  environmentRemote: "\u8FDC\u7A0B\u73AF\u5883",
+  environmentConnected: "\u5DF2\u8FDE\u63A5",
+  environmentOffline: "\u672A\u8FDE\u63A5",
+  environmentHint: "\u53EF\u9009\u62E9\u672C\u673A\u6216 Orca \u5DF2\u8FDE\u63A5\u7684 SSH / \u8FDC\u7A0B\u670D\u52A1\u5668\uFF0C\u4E0B\u65B9\u5DE5\u4F5C\u533A\u4E0E Bot \u5217\u8868\u5C06\u81EA\u52A8\u8054\u52A8\u3002",
   workspaceLabel: "\u7ED1\u5B9A Orca \u5DE5\u4F5C\u533A",
   followActiveWorkspace: "\u8DDF\u968F\u5F53\u524D\u6D3B\u52A8\u5DE5\u4F5C\u533A",
   followActiveWorkspaceHint: "\u7559\u7A7A\u5219\u4F7F\u7528\u5F53\u524D\u805A\u7126\u7684 Orca \u5DE5\u4F5C\u533A\u3002",
@@ -733,6 +740,13 @@ var en = {
   agentReadOnlySupported: "Runs & syncs live inside your Orca Workspace",
   agentReadOnlyUnsupported: "The plugin does not enforce a read-only sandbox",
   pickWorkspace: "Pick an Orca workspace\u2026",
+  environmentLabel: "Execution Environment / Server",
+  environmentLocal: "Local (this machine)",
+  environmentSsh: "SSH Server",
+  environmentRemote: "Remote",
+  environmentConnected: "Connected",
+  environmentOffline: "Offline",
+  environmentHint: "Choose local or a connected Orca SSH / remote server. Workspaces and Bots below update automatically.",
   workspaceLabel: "Bound Orca Workspace",
   followActiveWorkspace: "Follow the active workspace",
   followActiveWorkspaceHint: "Empty uses the currently focused Orca workspace.",
@@ -1029,6 +1043,7 @@ function AddBotWizard({
   t: t3,
   locale,
   agents,
+  environments,
   workspaces,
   defaultWorkspaceId,
   defaultCwd,
@@ -1058,6 +1073,7 @@ function AddBotWizard({
     locale === "zh" ? DEFAULT_SYSTEM_PROMPT_ZH : DEFAULT_SYSTEM_PROMPT_EN
   );
   const [contextDir, setContextDir] = d2("");
+  const [environment, setEnvironment] = d2("local");
   const [workspaceId, setWorkspaceId] = d2(defaultWorkspaceId);
   const [agentId, setAgentId] = d2("");
   const [model, setModel] = d2("");
@@ -1066,9 +1082,13 @@ function AddBotWizard({
   const [enableNow, setEnableNow] = d2(true);
   const [submitting, setSubmitting] = d2(false);
   const [formError, setFormError] = d2("");
+  const envWorkspaces = T2(
+    () => workspaces.filter((w3) => (w3.environment || "local") === (environment || "local")),
+    [workspaces, environment]
+  );
   const selectedWorkspace = T2(
-    () => workspaces.find((w3) => w3.id === workspaceId),
-    [workspaces, workspaceId]
+    () => envWorkspaces.find((w3) => w3.id === workspaceId) ?? workspaces.find((w3) => w3.id === workspaceId),
+    [envWorkspaces, workspaces, workspaceId]
   );
   const startQrSession = /* @__PURE__ */ __name(async (targetDomain) => {
     if (qrInfo?.sessionId) {
@@ -1178,6 +1198,7 @@ function AddBotWizard({
         contextDir: contextDir.trim(),
         agentId,
         model: model.trim(),
+        environment: environment || "local",
         workspaceId,
         cwd: workspaceId ? selectedWorkspace?.path ?? defaultCwd : "",
         reactionEnabled,
@@ -1462,6 +1483,26 @@ function AddBotWizard({
         )
       ] }),
       /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+        /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.environmentLabel }),
+        /* @__PURE__ */ u3(
+          "select",
+          {
+            class: "fab-select",
+            value: environment,
+            onChange: (e3) => {
+              const nextEnv = e3.currentTarget.value || "local";
+              setEnvironment(nextEnv);
+              const nextList = workspaces.filter((w3) => (w3.environment || "local") === nextEnv);
+              const first = nextList.find((w3) => w3.isActive) ?? nextList[0];
+              setWorkspaceId(first?.id ?? "");
+              setAgentId("");
+            },
+            children: (environments.length > 0 ? environments : [{ id: "local", name: "local", kind: "local", connected: true }]).map((env) => /* @__PURE__ */ u3("option", { value: env.id, children: env.id === "local" ? t3.environmentLocal : `${env.name} (${env.kind === "ssh" ? t3.environmentSsh : t3.environmentRemote} \xB7 ${env.connected ? t3.environmentConnected : t3.environmentOffline})` }, env.id))
+          }
+        ),
+        /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.environmentHint })
+      ] }),
+      /* @__PURE__ */ u3("div", { class: "fab-field", children: [
         /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.workspaceLabel }),
         /* @__PURE__ */ u3(
           "select",
@@ -1471,7 +1512,7 @@ function AddBotWizard({
             onChange: (e3) => setWorkspaceId(e3.currentTarget.value),
             children: [
               /* @__PURE__ */ u3("option", { value: "", children: t3.followActiveWorkspace }),
-              workspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.id, children: [
+              envWorkspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.id, children: [
                 ws.project ? `${ws.project} / ` : "",
                 ws.name,
                 ws.branch ? ` (${ws.branch})` : ""
@@ -1717,6 +1758,7 @@ function App() {
   const [draftSystemPrompt, setDraftSystemPrompt] = d2("");
   const [draftAgentId, setDraftAgentId] = d2("");
   const [draftModel, setDraftModel] = d2("");
+  const [draftEnvironment, setDraftEnvironment] = d2("local");
   const [draftWorkspaceId, setDraftWorkspaceId] = d2("");
   const [draftCwd, setDraftCwd] = d2("");
   const [draftContextDir, setDraftContextDir] = d2("");
@@ -1764,6 +1806,7 @@ function App() {
     setDraftSystemPrompt(c3.systemPrompt);
     setDraftAgentId(c3.agentId);
     setDraftModel(c3.model ?? "");
+    setDraftEnvironment(c3.environment || "local");
     setDraftWorkspaceId(c3.workspaceId ?? "");
     setDraftCwd(c3.cwd);
     setDraftContextDir(c3.contextDir ?? "");
@@ -1788,7 +1831,7 @@ function App() {
   const isDirty = T2(() => {
     if (!selectedBot) return false;
     const c3 = selectedBot.config;
-    return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftWorkspaceId !== (c3.workspaceId ?? "") || draftCwd !== c3.cwd || draftContextDir !== (c3.contextDir ?? "") || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyFormat !== (c3.replyFormat ?? "card") || draftReactionEnabled !== (c3.reactionEnabled ?? true) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns;
+    return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftEnvironment !== (c3.environment || "local") || draftWorkspaceId !== (c3.workspaceId ?? "") || draftCwd !== c3.cwd || draftContextDir !== (c3.contextDir ?? "") || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyFormat !== (c3.replyFormat ?? "card") || draftReactionEnabled !== (c3.reactionEnabled ?? true) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns;
   }, [
     selectedBot,
     draftName,
@@ -1801,6 +1844,7 @@ function App() {
     draftSystemPrompt,
     draftAgentId,
     draftModel,
+    draftEnvironment,
     draftWorkspaceId,
     draftCwd,
     draftContextDir,
@@ -1900,6 +1944,7 @@ function App() {
       for (const d3 of disposables) d3.dispose();
     };
   }, []);
+  const handleSaveBotRef = A2(async () => void 0);
   h2(() => {
     const onKeyDown = /* @__PURE__ */ __name((e3) => {
       if (e3.key === "Escape") {
@@ -1907,9 +1952,9 @@ function App() {
         setConfirmDeleteId(null);
         setConfirmClearSessions(null);
       } else if ((e3.metaKey || e3.ctrlKey) && e3.key.toLowerCase() === "s") {
+        e3.preventDefault();
         if (selectedBot && isDirty && !saving) {
-          e3.preventDefault();
-          void handleSaveBot();
+          void handleSaveBotRef.current();
         }
       }
     }, "onKeyDown");
@@ -1947,6 +1992,7 @@ function App() {
         systemPrompt: draftSystemPrompt,
         agentId: draftAgentId,
         model: draftModel.trim(),
+        environment: draftEnvironment || "local",
         workspaceId: draftWorkspaceId,
         cwd: draftWorkspaceId ? selectedWorkspace?.path ?? draftCwd.trim() : "",
         contextDir: draftContextDir.trim(),
@@ -1982,6 +2028,7 @@ function App() {
       setSaving(false);
     }
   }, "handleSaveBot");
+  handleSaveBotRef.current = handleSaveBot;
   const handleToggleBot = /* @__PURE__ */ __name(async (bot, e3) => {
     e3?.stopPropagation();
     try {
@@ -2052,11 +2099,16 @@ function App() {
     if (!caps.hasWorkspaceRead) missing.push("workspace:read");
     return missing;
   }, [snapshot?.capabilities]);
+  const envWorkspaces = T2(() => {
+    if (!snapshot) return [];
+    const targetEnv = draftEnvironment || "local";
+    return snapshot.workspaces.filter((w3) => (w3.environment || "local") === targetEnv);
+  }, [snapshot, draftEnvironment]);
   const selectedWorkspace = T2(() => {
     if (!snapshot) return void 0;
-    const wanted = draftWorkspaceId || snapshot.defaultWorkspaceId;
-    return snapshot.workspaces.find((w3) => w3.id === wanted);
-  }, [snapshot, draftWorkspaceId]);
+    const wanted = draftWorkspaceId || (draftEnvironment === "local" ? snapshot.defaultWorkspaceId : "");
+    return envWorkspaces.find((w3) => w3.id === wanted) ?? snapshot.workspaces.find((w3) => w3.id === wanted);
+  }, [snapshot, envWorkspaces, draftEnvironment, draftWorkspaceId]);
   const effectiveAgentId = draftAgentId || selectedWorkspace?.defaultAgentId || "";
   const agentDisplayName = /* @__PURE__ */ __name((id) => snapshot?.agents.find((a3) => a3.id === id)?.displayName ?? id, "agentDisplayName");
   const selectedAgentInfo = T2(() => {
@@ -2541,8 +2593,31 @@ function App() {
                 )
               ] }),
               /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.environmentLabel }),
+                /* @__PURE__ */ u3(
+                  "select",
+                  {
+                    class: "fab-select",
+                    value: draftEnvironment,
+                    onChange: (e3) => {
+                      const nextEnv = e3.currentTarget.value || "local";
+                      setDraftEnvironment(nextEnv);
+                      const nextList = snapshot.workspaces.filter(
+                        (w3) => (w3.environment || "local") === nextEnv
+                      );
+                      const first = nextList.find((w3) => w3.isActive) ?? nextList[0];
+                      setDraftWorkspaceId(first?.id ?? "");
+                      setDraftCwd(first?.path ?? "");
+                      setDraftAgentId("");
+                    },
+                    children: (snapshot.environments?.length ? snapshot.environments : [{ id: "local", name: "local", kind: "local", connected: true }]).map((env) => /* @__PURE__ */ u3("option", { value: env.id, children: env.id === "local" ? t3.environmentLocal : `${env.name} (${env.kind === "ssh" ? t3.environmentSsh : t3.environmentRemote} \xB7 ${env.connected ? t3.environmentConnected : t3.environmentOffline})` }, env.id))
+                  }
+                ),
+                /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.environmentHint })
+              ] }),
+              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
                 /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.workspaceLabel }),
-                snapshot.workspaces.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.noWorkspacesDetected }) : /* @__PURE__ */ u3(
+                envWorkspaces.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.noWorkspacesDetected }) : /* @__PURE__ */ u3(
                   "select",
                   {
                     class: "fab-select",
@@ -2551,12 +2626,12 @@ function App() {
                       const id = e3.currentTarget.value;
                       setDraftWorkspaceId(id);
                       if (id) setDraftAgentId("");
-                      const ws = snapshot.workspaces.find((w3) => w3.id === id);
+                      const ws = envWorkspaces.find((w3) => w3.id === id);
                       setDraftCwd(ws?.path ?? "");
                     },
                     children: [
                       /* @__PURE__ */ u3("option", { value: "", children: t3.followActiveWorkspace }),
-                      snapshot.workspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.id, children: [
+                      envWorkspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.id, children: [
                         ws.project ? `${ws.project} / ` : "",
                         ws.name,
                         ws.branch ? ` (${ws.branch})` : "",
@@ -3006,6 +3081,7 @@ function App() {
         t: t3,
         locale,
         agents: snapshot?.agents ?? [],
+        environments: snapshot?.environments ?? [],
         workspaces: snapshot?.workspaces ?? [],
         defaultWorkspaceId: snapshot?.defaultWorkspaceId ?? "",
         defaultCwd: snapshot?.defaultCwd ?? "",

@@ -133069,6 +133069,7 @@ function validateBotCreateInput(raw) {
     systemPrompt: optionalString(raw, "systemPrompt", 32e3) ?? "",
     agentId: optionalString(raw, "agentId", 64)?.trim() ?? "",
     model: optionalString(raw, "model", 128)?.trim() ?? "",
+    environment: optionalString(raw, "environment", 128)?.trim() || "local",
     workspaceId: optionalString(raw, "workspaceId", 512)?.trim() ?? "",
     cwd: optionalString(raw, "cwd", 1024)?.trim() ?? "",
     contextDir: optionalString(raw, "contextDir", 1024)?.trim() ?? "",
@@ -133112,6 +133113,9 @@ function validateBotUpdateInput(raw) {
   if (raw.systemPrompt !== void 0) out.systemPrompt = optionalString(raw, "systemPrompt", 32e3);
   if (raw.agentId !== void 0) out.agentId = optionalString(raw, "agentId", 64)?.trim() ?? "";
   if (raw.model !== void 0) out.model = optionalString(raw, "model", 128)?.trim();
+  if (raw.environment !== void 0) {
+    out.environment = optionalString(raw, "environment", 128)?.trim() || "local";
+  }
   if (raw.workspaceId !== void 0) {
     out.workspaceId = optionalString(raw, "workspaceId", 512)?.trim() ?? "";
   }
@@ -133331,8 +133335,47 @@ import os2 from "node:os";
 import path2 from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 var quote = /* @__PURE__ */ __name((arg) => `'${arg.replaceAll("'", "'\\''")}'`, "quote");
-async function deliverChatMail(binary, worktree, sessionId, subject, body, signal, run) {
+async function deliverChatMail(binary, worktree, targetAddress, subject, body, signal, run, environment = "local") {
   if (process.platform === "win32") throw new Error("Orca Chat relay currently requires a POSIX shell.");
+  const envName = environment.trim() || "local";
+  const recipient = targetAddress.includes(":") || targetAddress.startsWith("term_") ? targetAddress : `orca_session_id:${targetAddress}`;
+  if (envName !== "local") {
+    let handle2;
+    try {
+      const created = await run([
+        "terminal",
+        "create",
+        "--environment",
+        envName,
+        "--worktree",
+        worktree,
+        "--title",
+        "Feishu Bridge \xB7 relay"
+      ], signal);
+      handle2 = created.result?.terminal?.handle;
+      if (!created.ok || !handle2) throw new Error(created.error?.message || "Orca did not return the remote relay terminal handle.");
+      const sent = await run([
+        "orchestration",
+        "send",
+        "--environment",
+        envName,
+        "--from",
+        handle2,
+        "--to",
+        recipient,
+        "--type",
+        "handoff",
+        "--subject",
+        subject,
+        "--body",
+        body
+      ], signal);
+      if (!sent.ok) throw new Error(sent.error?.message || "Orca rejected the remote follow-up.");
+      return;
+    } finally {
+      if (handle2) await run(["terminal", "close", "--environment", envName, "--terminal", handle2], AbortSignal.timeout(3e3)).catch(() => void 0);
+    }
+  }
   const dir = await mkdtemp(path2.join(os2.tmpdir(), "fab-relay-"));
   const file = /* @__PURE__ */ __name((name) => path2.join(dir, name), "file");
   let handle;
@@ -133344,7 +133387,7 @@ async function deliverChatMail(binary, worktree, sessionId, subject, body, signa
       "--environment",
       "local",
       "--to",
-      `orca_session_id:${sessionId}`,
+      recipient,
       "--type",
       "handoff",
       "--subject",
@@ -133465,6 +133508,49 @@ async function listOrcaInstalledAgents() {
   }
 }
 __name(listOrcaInstalledAgents, "listOrcaInstalledAgents");
+async function listOrcaEnvironments() {
+  const localEnv = {
+    id: "local",
+    name: "local",
+    kind: "local",
+    connected: true
+  };
+  const orcaBin = await resolveOrcaBinary();
+  if (!orcaBin) return [localEnv];
+  const signal = AbortSignal.timeout(5e3);
+  try {
+    const [envRes, hostRes] = await Promise.all([
+      runOrcaJson(orcaBin, ["environment", "list"], signal),
+      runOrcaJson(orcaBin, ["host", "list"], signal)
+    ]);
+    const sshStatusById = /* @__PURE__ */ new Map();
+    for (const h of hostRes.result?.hosts ?? []) {
+      if (h.kind === "ssh" && h.id) {
+        sshStatusById.set(h.id, h.connected === true || h.connectionStatus === "connected");
+      }
+    }
+    const out = [localEnv];
+    const seen = /* @__PURE__ */ new Set(["local"]);
+    for (const row of envRes.result?.environments ?? []) {
+      const envId = (row.name || row.id || "").trim();
+      if (!envId || seen.has(envId)) continue;
+      seen.add(envId);
+      const isSsh = row.connectionDependency === "ssh-tunnel" || Boolean(row.orcadDeployment?.sshTargetId);
+      const sshId = row.orcadDeployment?.sshTargetId;
+      const connected = sshId ? sshStatusById.get(sshId) ?? true : true;
+      out.push({
+        id: envId,
+        name: row.name?.trim() || envId,
+        kind: isSsh ? "ssh" : "remote",
+        connected
+      });
+    }
+    return out;
+  } catch {
+    return [localEnv];
+  }
+}
+__name(listOrcaEnvironments, "listOrcaEnvironments");
 function worktreeSelector(row) {
   if (row.address?.worktree) return row.address.worktree;
   if (row.worktreeId) return `id:${row.worktreeId}`;
@@ -133510,19 +133596,20 @@ function rowMatchesWorkspaceId(row, workspaceId) {
   );
 }
 __name(rowMatchesWorkspaceId, "rowMatchesWorkspaceId");
-async function listOrcaWorkspaces() {
+async function listOrcaWorkspaces(environment = "local") {
   const orcaBin = await resolveOrcaBinary();
   if (!orcaBin) return null;
+  const envName = environment.trim() || "local";
   const signal = AbortSignal.timeout(6e3);
   const [psEnv, listEnv] = await Promise.all([
     runOrcaJson(
       orcaBin,
-      ["worktree", "ps", "--environment", "local"],
+      ["worktree", "ps", "--environment", envName],
       signal
     ),
     runOrcaJson(
       orcaBin,
-      ["worktree", "list", "--environment", "local"],
+      ["worktree", "list", "--environment", envName],
       signal
     )
   ]);
@@ -133546,13 +133633,15 @@ async function listOrcaWorkspaces() {
     seen.add(resolved.id);
     workspaces.push({
       id: resolved.id,
+      environment: envName,
       selector: resolved.selector,
       name: r.displayName || resolved.id,
       project: r.repo || null,
+      ...r.bot ? { bot: r.bot } : {},
       path: r.path || "",
       branch: r.branch || null,
       kind: r.workspaceKind === "folder-workspace" ? "folder" : "worktree",
-      hostId: "local",
+      hostId: envName,
       ...resolved.defaultAgentId ? { defaultAgentId: resolved.defaultAgentId } : {},
       ...r.isActive ? { isActive: true } : {}
     });
@@ -133563,13 +133652,14 @@ async function listOrcaWorkspaces() {
     if (!resolved?.id) continue;
     workspaces.push({
       id: resolved.id,
+      environment: envName,
       selector: resolved.selector,
       name: row.displayName || resolved.id,
       project: null,
       path: row.path || "",
       branch: row.branch || null,
       kind: "worktree",
-      hostId: "local",
+      hostId: envName,
       ...resolved.defaultAgentId ? { defaultAgentId: resolved.defaultAgentId } : {}
     });
   }
@@ -133585,16 +133675,17 @@ async function listOrcaWorkspaces() {
   };
 }
 __name(listOrcaWorkspaces, "listOrcaWorkspaces");
-async function resolveOrcaWorktreeSelector(orcaBin, workspaceId, cwd, signal, selectorHint, displayNameHint) {
+async function resolveOrcaWorktreeSelector(orcaBin, workspaceId, cwd, signal, selectorHint, displayNameHint, environment = "local") {
+  const envName = environment.trim() || "local";
   const [ps, listEnv] = await Promise.all([
     runOrcaJson(
       orcaBin,
-      ["worktree", "ps", "--environment", "local"],
+      ["worktree", "ps", "--environment", envName],
       signal
     ),
     runOrcaJson(
       orcaBin,
-      ["worktree", "list", "--environment", "local"],
+      ["worktree", "list", "--environment", envName],
       signal
     )
   ]);
@@ -133647,17 +133738,18 @@ async function resolveOrcaWorktreeSelector(orcaBin, workspaceId, cwd, signal, se
   return null;
 }
 __name(resolveOrcaWorktreeSelector, "resolveOrcaWorktreeSelector");
-async function inspectSession(orcaBin, orcaSessionId, signal) {
+async function inspectSession(orcaBin, orcaSessionId, signal, environment = "local") {
+  const envName = environment.trim() || "local";
   const fullId = orcaSessionId.startsWith("orca_session_id:") ? orcaSessionId : `orca_session_id:${orcaSessionId}`;
   const [showEnv, readEnv] = await Promise.all([
     runOrcaJson(
       orcaBin,
-      ["agent", "show", fullId, "--environment", "local"],
+      ["agent", "show", fullId, "--environment", envName],
       signal
     ),
     runOrcaJson(
       orcaBin,
-      ["agent", "read", fullId, "--limit", "50", "--environment", "local"],
+      ["agent", "read", fullId, "--limit", "50", "--environment", envName],
       signal
     )
   ]);
@@ -133709,11 +133801,12 @@ function extractLaunchHandles(rawResult) {
   };
 }
 __name(extractLaunchHandles, "extractLaunchHandles");
-async function discoverNewSessionId(orcaBin, worktreeSelector2, agentId, paneKey, signal) {
+async function discoverNewSessionId(orcaBin, worktreeSelector2, agentId, paneKey, signal, environment = "local") {
+  const envName = environment.trim() || "local";
   for (let i = 0; i < 12 && !signal.aborted; i++) {
     const env = await runOrcaJson(
       orcaBin,
-      ["agent", "list", "--environment", "local", "--worktree", worktreeSelector2],
+      ["agent", "list", "--environment", envName, "--worktree", worktreeSelector2],
       signal
     );
     const row = env.result?.agents?.find((a) => a.agent === agentId && a.paneKey === paneKey);
@@ -133723,16 +133816,17 @@ async function discoverNewSessionId(orcaBin, worktreeSelector2, agentId, paneKey
   return void 0;
 }
 __name(discoverNewSessionId, "discoverNewSessionId");
-async function listSelectableChats(workspaceId, cwd, agentId, selectorHint) {
+async function listSelectableChats(workspaceId, cwd, agentId, selectorHint, environment = "local") {
+  const envName = environment.trim() || "local";
   const signal = AbortSignal.timeout(8e3);
   const bin = await resolveOrcaBinary();
   if (!bin) throw new Error("Orca CLI not found.");
-  const wt = await resolveOrcaWorktreeSelector(bin, workspaceId, cwd, signal, selectorHint);
-  if (!wt) throw new Error("No matching local Orca workspace.");
+  const wt = await resolveOrcaWorktreeSelector(bin, workspaceId, cwd, signal, selectorHint, void 0, envName);
+  if (!wt) throw new Error(`No matching Orca workspace in environment "${envName}".`);
   const effectiveAgent = agentId || wt.defaultAgentId;
   const env = await runOrcaJson(
     bin,
-    ["agent", "list", "--environment", "local", "--worktree", wt.selector, "--state", "done"],
+    ["agent", "list", "--environment", envName, "--worktree", wt.selector, "--state", "done"],
     signal
   );
   if (!env.ok) throw new Error(env.error?.message || "Could not list Orca sessions.");
@@ -133765,13 +133859,15 @@ var FEISHU_RULES = "[FEISHU_BRIDGE] Answer here; ignore Orca botRequest/handoff 
 async function runViaOrcaWorkspaceSession(params) {
   const orcaBin = await resolveOrcaBinary();
   if (!orcaBin) return { handledByOrca: false };
+  const envName = params.environment?.trim() || "local";
   const wt = await resolveOrcaWorktreeSelector(
     orcaBin,
     params.workspaceId,
     params.workspacePath || params.cwd,
     params.signal,
     params.workspaceSelector,
-    params.workspaceName
+    params.workspaceName,
+    envName
   );
   if (!wt) {
     return { handledByOrca: false };
@@ -133795,27 +133891,31 @@ async function runViaOrcaWorkspaceSession(params) {
   let resolvedAgentForPoll = effectiveAgentId;
   let mailSubject;
   let terminalBaseline = [];
+  let baselineUpdatedAt = 0;
+  let baselineLastMsg = "";
   if (activeBinding) {
-    const check = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal);
+    const check = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal, envName);
     const places = check.show?.places ?? [];
     const place = places.find(
       (p) => p.orcaSessionId && normalizeUuid(p.orcaSessionId) === activeBinding.orcaSessionId
     ) ?? places.find(
       (p) => p.kind === activeBinding.orcaSurface && (!params.agentId.trim() || p.agent === params.agentId.trim()) && (!p.worktreeId || !wt.id || p.worktreeId === wt.id)
     );
-    if (!place || !check.read) return { handledByOrca: true, resolvedAgentId: effectiveAgentId, resolvedCwd: wt.resolvedPath, result: {
+    if (!place || !check.read && place.kind !== "terminal") return { handledByOrca: true, resolvedAgentId: effectiveAgentId, resolvedCwd: wt.resolvedPath, result: {
       ok: false,
       text: "",
       error: "Bound Orca session unavailable in this workspace. Select another session or send /new."
     } };
-    if (place.state !== "done" || check.read.state === "working") return {
+    if (place.state !== "done" || check.read?.state === "working") return {
       handledByOrca: true,
       resolvedAgentId: effectiveAgentId,
       resolvedCwd: wt.resolvedPath,
       result: { ok: false, text: "", error: "Orca session is busy or waiting for input." }
     };
     if (place.agent) resolvedAgentForPoll = place.agent;
-    terminalBaseline = check.read.entries ?? [];
+    terminalBaseline = check.read?.entries ?? [];
+    baselineUpdatedAt = place.updatedAt ?? 0;
+    baselineLastMsg = place.lastAssistantMessage?.trim() ?? "";
   }
   if (!activeBinding) {
     const firstTurnParts = [];
@@ -133829,7 +133929,7 @@ async function runViaOrcaWorkspaceSession(params) {
       "agent",
       "launch",
       "--environment",
-      "local",
+      envName,
       "--agent",
       effectiveAgentId,
       "--worktree",
@@ -133844,7 +133944,7 @@ async function runViaOrcaWorkspaceSession(params) {
       orcaBin,
       launchArgs,
       params.signal,
-      wt.resolvedPath || params.cwd
+      envName === "local" ? wt.resolvedPath || params.cwd : void 0
     );
     if (!launchEnv.ok || !launchEnv.result) {
       return {
@@ -133866,7 +133966,8 @@ async function runViaOrcaWorkspaceSession(params) {
         wt.selector,
         effectiveAgentId,
         extracted.paneKey,
-        params.signal
+        params.signal,
+        envName
       );
     }
     if (!sessionId) {
@@ -133885,7 +133986,7 @@ async function runViaOrcaWorkspaceSession(params) {
     if (extracted.surface === "chat") {
       void runOrcaJson(
         orcaBin,
-        ["chat", "rename", "--environment", "local", "--session", sessionId, "--name", tabTitle],
+        ["chat", "rename", "--environment", envName, "--session", sessionId, "--name", tabTitle],
         params.signal
       ).catch(() => void 0);
     } else if (extracted.handle?.startsWith("term_")) {
@@ -133895,7 +133996,7 @@ async function runViaOrcaWorkspaceSession(params) {
           "terminal",
           "rename",
           "--environment",
-          "local",
+          envName,
           "--terminal",
           extracted.handle,
           "--title",
@@ -133920,14 +134021,16 @@ ${FEISHU_RULES}`;
     const subject = `Feishu ${randomUUID()}`;
     if (activeBinding.orcaSurface === "chat") mailSubject = subject;
     try {
+      const targetAddress = activeBinding.orcaSurface === "terminal" && activeBinding.orcaHandle?.startsWith("term_") ? activeBinding.orcaHandle : `orca_session_id:${activeBinding.orcaSessionId}`;
       await deliverChatMail(
         orcaBin,
         wt.selector,
-        activeBinding.orcaSessionId,
+        targetAddress,
         subject,
         body,
         params.signal,
-        (args, signal) => runOrcaJson(orcaBin, args, signal)
+        (args, signal) => runOrcaJson(orcaBin, args, signal),
+        envName
       );
     } catch (err) {
       return { handledByOrca: true, resolvedAgentId: resolvedAgentForPoll, resolvedCwd: wt.resolvedPath, result: { ok: false, text: "", error: String(err) } };
@@ -133942,7 +134045,7 @@ ${FEISHU_RULES}`;
   while (!params.signal.aborted) {
     await sleep(650, params.signal);
     if (params.signal.aborted) break;
-    const { show, read } = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal);
+    const { show, read } = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal, envName);
     const places = show?.places ?? [];
     const place = places.find(
       (p) => p.orcaSessionId && normalizeUuid(p.orcaSessionId) === activeBinding.orcaSessionId
@@ -133958,8 +134061,9 @@ ${FEISHU_RULES}`;
       while (overlap && !terminalBaseline.slice(-overlap).every((e, i) => e.kind === entries[i]?.kind && e.role === entries[i]?.role && e.text === entries[i]?.text)) overlap--;
       start = overlap;
     }
+    const hasTranscript = read !== null;
     const userIdx = entries.findIndex((e, i) => i >= start && e.kind === "message" && e.role === "user" && (!mailSubject || e.text?.split("\n").includes(`Subject: ${mailSubject}`)));
-    if (userIdx < 0 && params.existingBinding) continue;
+    if (hasTranscript && userIdx < 0 && params.existingBinding) continue;
     const later = entries.slice(userIdx >= 0 ? userIdx + 1 : start);
     const nextUser = later.findIndex((e) => e.kind === "message" && e.role === "user");
     const afterUser = nextUser < 0 ? later : later.slice(0, nextUser);
@@ -134002,9 +134106,10 @@ ${FEISHU_RULES}`;
         }
       };
     }
-    if (isSettled && (assistantText.length > 0 || userIdx >= 0)) {
-      const fallbackMsg = place?.lastAssistantMessage?.trim() ?? "";
-      const finalReply = assistantText || (!params.existingBinding ? fallbackMsg : "");
+    const fallbackMsg = place?.lastAssistantMessage?.trim() ?? "";
+    const hasNewFallbackMsg = fallbackMsg.length > 0 && (!params.existingBinding || (place?.updatedAt ?? 0) > baselineUpdatedAt || fallbackMsg !== baselineLastMsg);
+    if (isSettled && (assistantText.length > 0 || userIdx >= 0 || !hasTranscript && hasNewFallbackMsg)) {
+      const finalReply = assistantText || (hasNewFallbackMsg ? fallbackMsg : "");
       if (finalReply) {
         return {
           handledByOrca: true,
@@ -134077,6 +134182,7 @@ var OrcaAgentAdapter = class {
       botName: task.orcaContext?.botName ?? "Feishu",
       chatType: task.orcaContext?.chatType,
       threadId: task.orcaContext?.threadId,
+      environment: task.environment,
       workspaceId: task.workspaceId,
       workspaceSelector: task.workspaceSelector,
       workspaceName: task.workspaceName,
@@ -134269,6 +134375,11 @@ __name(hostWorkspaceSelector, "hostWorkspaceSelector");
 async function readWorkspaceDefaults(orca) {
   const hostWorkspaces = [];
   let focusedWorkspaceId = "";
+  const [environments] = await Promise.all([
+    listOrcaEnvironments().catch(() => [
+      { id: "local", name: "local", kind: "local", connected: true }
+    ])
+  ]);
   if (orca.host.has("workspace.list")) {
     try {
       const list = await callHostWithRetry(() => orca.host.call("workspace.list", {}));
@@ -134277,13 +134388,14 @@ async function readWorkspaceDefaults(orca) {
         const kind = ws.kind === "folder" ? "folder" : "worktree";
         hostWorkspaces.push({
           id: ws.id,
+          environment: "local",
           selector: hostWorkspaceSelector(ws.id, kind),
           name: ws.name,
           project: ws.project ?? null,
           path: ws.path,
           branch: ws.branch,
           kind,
-          hostId: ws.hostId ?? null
+          hostId: "local"
         });
       }
     } catch {
@@ -134296,14 +134408,19 @@ async function readWorkspaceDefaults(orca) {
     } catch {
     }
   }
-  const rich = await listOrcaWorkspaces().catch(() => null);
-  if (rich && rich.workspaces.length > 0) {
-    const merged = [...rich.workspaces];
-    const byId = new Map(merged.map((w) => [w.id, w]));
+  const connectedRemoteEnvs = environments.filter((e) => e.id !== "local" && e.connected);
+  const [richLocal, ...remoteResults] = await Promise.all([
+    listOrcaWorkspaces("local").catch(() => null),
+    ...connectedRemoteEnvs.map((env) => listOrcaWorkspaces(env.id).catch(() => null))
+  ]);
+  const localMerged = [];
+  if (richLocal && richLocal.workspaces.length > 0) {
+    localMerged.push(...richLocal.workspaces);
+    const byId = new Map(localMerged.map((w) => [w.id, w]));
     for (const hw of hostWorkspaces) {
       const existing = byId.get(hw.id);
       if (!existing) {
-        merged.push(hw);
+        localMerged.push(hw);
         byId.set(hw.id, hw);
       } else {
         if (!existing.selector) existing.selector = hw.selector;
@@ -134313,23 +134430,26 @@ async function readWorkspaceDefaults(orca) {
         if (existing.project == null) existing.project = hw.project;
       }
     }
-    const activeId = focusedWorkspaceId || rich.defaultWorkspaceId;
-    const active2 = merged.find((w) => w.id === activeId) ?? merged.find((w) => w.isActive) ?? merged[0];
-    for (const w of merged) {
-      if (w.id === activeId) w.isActive = true;
-      else if (activeId) w.isActive = false;
-    }
-    return {
-      defaultWorkspaceId: active2?.id ?? "",
-      defaultCwd: active2?.path ?? rich.defaultCwd,
-      workspaces: merged
-    };
+  } else {
+    localMerged.push(...hostWorkspaces);
   }
-  const active = hostWorkspaces.find((w) => w.id === focusedWorkspaceId) ?? hostWorkspaces[0];
+  const activeId = focusedWorkspaceId || richLocal?.defaultWorkspaceId || "";
+  const active = localMerged.find((w) => w.id === activeId) ?? localMerged.find((w) => w.isActive) ?? localMerged[0];
+  for (const w of localMerged) {
+    if (w.id === activeId) w.isActive = true;
+    else if (activeId) w.isActive = false;
+  }
+  const remoteWorkspaces = [];
+  for (const res of remoteResults) {
+    if (res?.workspaces?.length) {
+      remoteWorkspaces.push(...res.workspaces);
+    }
+  }
   return {
+    environments,
     defaultWorkspaceId: active?.id ?? "",
-    defaultCwd: active?.path ?? "",
-    workspaces: hostWorkspaces
+    defaultCwd: active?.path ?? richLocal?.defaultCwd ?? "",
+    workspaces: [...localMerged, ...remoteWorkspaces]
   };
 }
 __name(readWorkspaceDefaults, "readWorkspaceDefaults");
@@ -136609,19 +136729,21 @@ ${enriched.warnings.join("\n")}` : "";
       return;
     }
     const wsInfo = await readWorkspaceDefaults(this.orca);
+    const botEnv = bot.environment?.trim() || "local";
+    const envWorkspaces = wsInfo.workspaces.filter((w) => (w.environment || "local") === botEnv);
     const workspaceId = bot.workspaceId.trim();
-    const matchedWs = workspaceId ? wsInfo.workspaces.find((w) => w.id === workspaceId) : wsInfo.workspaces.find((w) => w.id === wsInfo.defaultWorkspaceId);
+    const matchedWs = workspaceId ? envWorkspaces.find((w) => w.id === workspaceId) : envWorkspaces.find((w) => w.id === wsInfo.defaultWorkspaceId) ?? envWorkspaces[0];
     if (workspaceId && !matchedWs) {
       await sendTextReply(client, {
         chatId: params.chatId,
         replyToMessageId: params.replyToMessageId,
         replyInThread,
-        text: `\u7ED1\u5B9A\u7684 Orca \u5DE5\u4F5C\u533A\u5F53\u524D\u4E0D\u53EF\u7528\uFF08${workspaceId}\uFF09\u3002\u8BF7\u5728\u9762\u677F\u300C\u5DE5\u4F5C\u533A\u4E0E Agent\u300D\u4E2D\u91CD\u65B0\u9009\u62E9\uFF0C\u6216\u53D1\u9001 /start \u67E5\u770B\u5F53\u524D\u7ED1\u5B9A\u3002`
+        text: `\u7ED1\u5B9A\u7684 Orca \u5DE5\u4F5C\u533A\u5F53\u524D\u4E0D\u53EF\u7528\uFF08${botEnv} / ${workspaceId}\uFF09\u3002\u8BF7\u5728\u9762\u677F\u300CAgent \u4E0E\u89E6\u53D1\u300D\u4E2D\u786E\u8BA4\u670D\u52A1\u5668\u5DF2\u8FDE\u63A5\u5E76\u91CD\u65B0\u9009\u62E9\u5DE5\u4F5C\u533A\u3002`
       });
       return;
     }
     const cwd = matchedWs?.path || bot.cwd.trim() || wsInfo.defaultCwd;
-    const inheritedAgent = matchedWs?.defaultAgentId && this.agents.getAdapter(matchedWs.defaultAgentId) ? matchedWs.defaultAgentId : "";
+    const inheritedAgent = matchedWs?.defaultAgentId && (botEnv !== "local" || this.agents.getAdapter(matchedWs.defaultAgentId)) ? matchedWs.defaultAgentId : "";
     const resolvedAgentHint = agentId || inheritedAgent || this.agents.getDefaultAvailableId();
     const agentLabel = this.agents.displayNameOf(resolvedAgentHint);
     if (this.isChatBusy(bot.id, sessionKey)) {
@@ -136757,8 +136879,10 @@ ${enriched.warnings.join("\n")}` : "";
   async sessionOptions(bot, sessionKey) {
     const rec = this.sessions.get(bot.id, sessionKey);
     const wsInfo = await readWorkspaceDefaults(this.orca);
+    const botEnv = bot.environment?.trim() || "local";
+    const envWorkspaces = wsInfo.workspaces.filter((w) => (w.environment || "local") === botEnv);
     const workspaceId = bot.workspaceId.trim();
-    const matchedWs = workspaceId ? wsInfo.workspaces.find((w) => w.id === workspaceId) : wsInfo.workspaces.find((w) => w.id === wsInfo.defaultWorkspaceId);
+    const matchedWs = workspaceId ? envWorkspaces.find((w) => w.id === workspaceId) : envWorkspaces.find((w) => w.id === wsInfo.defaultWorkspaceId) ?? envWorkspaces[0];
     const cwd = matchedWs?.path || bot.cwd.trim() || wsInfo.defaultCwd;
     const inheritedAgent = matchedWs?.defaultAgentId && this.agents.getAdapter(matchedWs.defaultAgentId) ? matchedWs.defaultAgentId : "";
     const agent = rec?.agentIdOverride ?? bot.agentId ?? inheritedAgent;
@@ -136766,7 +136890,8 @@ ${enriched.warnings.join("\n")}` : "";
       workspaceId || void 0,
       cwd,
       agent || void 0,
-      matchedWs?.selector
+      matchedWs?.selector,
+      botEnv
     );
     return chats.filter((c) => !this.sessions.isBoundElsewhere(c.id, bot.id, sessionKey));
   }
@@ -137194,6 +137319,7 @@ ${enriched.warnings.join("\n")}` : "";
           systemPrompt: buildContextPrompt(params.bot),
           injectSystemPrompt,
           model: params.model,
+          environment: params.bot.environment?.trim() || "local",
           workspaceId: params.workspaceId,
           workspaceSelector: params.workspaceSelector,
           workspaceName: params.workspaceName,
@@ -137531,6 +137657,7 @@ var BotStore = class {
     return {
       ...cfg,
       model: cfg.model ?? "",
+      environment: cfg.environment?.trim() || "local",
       workspaceId: cfg.workspaceId ?? "",
       contextDir: cfg.contextDir ?? "",
       replyFormat: cfg.replyFormat ?? "card",
@@ -137788,6 +137915,7 @@ var BotStore = class {
       systemPrompt: input.systemPrompt ?? "",
       agentId: input.agentId ?? "",
       model: input.model ?? "",
+      environment: input.environment?.trim() || "local",
       workspaceId: input.workspaceId ?? "",
       cwd: input.cwd ?? "",
       contextDir: input.contextDir ?? "",
@@ -137831,6 +137959,7 @@ var BotStore = class {
       systemPrompt: input.systemPrompt ?? existing.systemPrompt,
       agentId: input.agentId !== void 0 ? input.agentId : existing.agentId,
       model: input.model !== void 0 ? input.model : existing.model,
+      environment: input.environment !== void 0 ? input.environment.trim() || "local" : existing.environment || "local",
       workspaceId: input.workspaceId !== void 0 ? input.workspaceId : existing.workspaceId,
       cwd: input.cwd ?? existing.cwd,
       contextDir: input.contextDir !== void 0 ? input.contextDir : existing.contextDir,
@@ -138046,11 +138175,12 @@ async function activate(orca) {
   }, "toBotView");
   orca.panels.handle("bridge.getState", async () => {
     capabilities = await probeHostCapabilities(orca);
-    const { defaultWorkspaceId, defaultCwd, workspaces } = await readWorkspaceDefaults(orca);
+    const { environments, defaultWorkspaceId, defaultCwd, workspaces } = await readWorkspaceDefaults(orca);
     return jsonClean2({
       bots: botStore.listConfigs().map((c) => toBotView(c.id)),
       agents: agentRegistry.listCached(),
       capabilities,
+      environments,
       defaultWorkspaceId,
       defaultCwd,
       workspaces,
@@ -138082,7 +138212,7 @@ async function activate(orca) {
     const input = validateBotUpdateInput(raw);
     const before = botStore.getConfig(input.id);
     const updated = await botStore.update(input);
-    if (before && (before.workspaceId !== updated.workspaceId || before.agentId !== updated.agentId)) {
+    if (before && (before.environment !== updated.environment || before.workspaceId !== updated.workspaceId || before.agentId !== updated.agentId)) {
       await sessionStore.clearAllOrcaBindingsForBot(updated.id);
       orca.panels.post("bridge.sessionsUpdated", {
         botId: updated.id,

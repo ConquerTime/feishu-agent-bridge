@@ -26,6 +26,8 @@ export interface AgentRunTask {
   /** Inject the role/context block once into an already bound session. */
   injectSystemPrompt?: boolean
   model?: string
+  /** Orca execution environment ('local' or remote/SSH environment name/id). */
+  environment?: string
   /** Exact Orca workspace id (`<repo-id>::<path>` or `folder:<uuid>`). */
   workspaceId?: string
   /** Selector accepted by `orca --worktree` for that exact workspace. */

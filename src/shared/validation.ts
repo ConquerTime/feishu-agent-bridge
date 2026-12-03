@@ -172,6 +172,7 @@ export function validateBotCreateInput(raw: unknown): BotCreateInput {
     systemPrompt: optionalString(raw, 'systemPrompt', 32_000) ?? '',
     agentId: optionalString(raw, 'agentId', 64)?.trim() ?? '',
     model: optionalString(raw, 'model', 128)?.trim() ?? '',
+    environment: optionalString(raw, 'environment', 128)?.trim() || 'local',
     workspaceId: optionalString(raw, 'workspaceId', 512)?.trim() ?? '',
     cwd: optionalString(raw, 'cwd', 1024)?.trim() ?? '',
     contextDir: optionalString(raw, 'contextDir', 1024)?.trim() ?? '',
@@ -215,6 +216,9 @@ export function validateBotUpdateInput(raw: unknown): BotUpdateInput {
   if (raw.systemPrompt !== undefined) out.systemPrompt = optionalString(raw, 'systemPrompt', 32_000)
   if (raw.agentId !== undefined) out.agentId = optionalString(raw, 'agentId', 64)?.trim() ?? ''
   if (raw.model !== undefined) out.model = optionalString(raw, 'model', 128)?.trim()
+  if (raw.environment !== undefined) {
+    out.environment = optionalString(raw, 'environment', 128)?.trim() || 'local'
+  }
   if (raw.workspaceId !== undefined) {
     out.workspaceId = optionalString(raw, 'workspaceId', 512)?.trim() ?? ''
   }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { deliverChatMail } from './orcaChatRelay'
-import type { FeishuChatType, SafetyMode, WorkspaceOption } from '../../shared/types'
+import type { FeishuChatType, OrcaEnvironmentOption, SafetyMode, WorkspaceOption } from '../../shared/types'
 import { findBinary, spawnCli } from './cliRunner'
 import type { AgentProcessStep, AgentRunResult, AgentStreamUpdate } from './types'
 
@@ -131,9 +131,68 @@ export async function listOrcaInstalledAgents(): Promise<OrcaInstalledAgent[] | 
   }
 }
 
+interface OrcaEnvironmentListRow {
+  id?: string
+  name?: string
+  connectionDependency?: string
+  orcadDeployment?: { sshTargetId?: string }
+}
+
+interface OrcaHostListRow {
+  kind?: string
+  id?: string
+  name?: string
+  connected?: boolean
+  connectionStatus?: string
+}
+
+export async function listOrcaEnvironments(): Promise<OrcaEnvironmentOption[]> {
+  const localEnv: OrcaEnvironmentOption = {
+    id: 'local',
+    name: 'local',
+    kind: 'local',
+    connected: true
+  }
+  const orcaBin = await resolveOrcaBinary()
+  if (!orcaBin) return [localEnv]
+  const signal = AbortSignal.timeout(5000)
+  try {
+    const [envRes, hostRes] = await Promise.all([
+      runOrcaJson<{ environments?: OrcaEnvironmentListRow[] }>(orcaBin, ['environment', 'list'], signal),
+      runOrcaJson<{ hosts?: OrcaHostListRow[] }>(orcaBin, ['host', 'list'], signal)
+    ])
+    const sshStatusById = new Map<string, boolean>()
+    for (const h of hostRes.result?.hosts ?? []) {
+      if (h.kind === 'ssh' && h.id) {
+        sshStatusById.set(h.id, h.connected === true || h.connectionStatus === 'connected')
+      }
+    }
+    const out: OrcaEnvironmentOption[] = [localEnv]
+    const seen = new Set<string>(['local'])
+    for (const row of envRes.result?.environments ?? []) {
+      const envId = (row.name || row.id || '').trim()
+      if (!envId || seen.has(envId)) continue
+      seen.add(envId)
+      const isSsh = row.connectionDependency === 'ssh-tunnel' || Boolean(row.orcadDeployment?.sshTargetId)
+      const sshId = row.orcadDeployment?.sshTargetId
+      const connected = sshId ? (sshStatusById.get(sshId) ?? true) : true
+      out.push({
+        id: envId,
+        name: row.name?.trim() || envId,
+        kind: isSsh ? 'ssh' : 'remote',
+        connected
+      })
+    }
+    return out
+  } catch {
+    return [localEnv]
+  }
+}
+
 interface OrcaWorktreePsRow {
   worktreeId?: string
   repo?: string
+  bot?: string | null
   displayName?: string
   path?: string
   branch?: string
@@ -224,24 +283,25 @@ function rowMatchesWorkspaceId(row: OrcaWorktreePsRow, workspaceId: string): boo
   )
 }
 
-export async function listOrcaWorkspaces(): Promise<{
+export async function listOrcaWorkspaces(environment = 'local'): Promise<{
   defaultWorkspaceId: string
   defaultCwd: string
   workspaces: WorkspaceOption[]
 } | null> {
   const orcaBin = await resolveOrcaBinary()
   if (!orcaBin) return null
+  const envName = environment.trim() || 'local'
   const signal = AbortSignal.timeout(6000)
 
   const [psEnv, listEnv] = await Promise.all([
     runOrcaJson<{ worktrees?: OrcaWorktreePsRow[] }>(
       orcaBin,
-      ['worktree', 'ps', '--environment', 'local'],
+      ['worktree', 'ps', '--environment', envName],
       signal
     ),
     runOrcaJson<{ worktrees?: OrcaWorktreeListRow[] }>(
       orcaBin,
-      ['worktree', 'list', '--environment', 'local'],
+      ['worktree', 'list', '--environment', envName],
       signal
     )
   ])
@@ -268,13 +328,15 @@ export async function listOrcaWorkspaces(): Promise<{
     seen.add(resolved.id)
     workspaces.push({
       id: resolved.id,
+      environment: envName,
       selector: resolved.selector,
       name: r.displayName || resolved.id,
       project: r.repo || null,
+      ...(r.bot ? { bot: r.bot } : {}),
       path: r.path || '',
       branch: r.branch || null,
       kind: r.workspaceKind === 'folder-workspace' ? 'folder' : 'worktree',
-      hostId: 'local',
+      hostId: envName,
       ...(resolved.defaultAgentId ? { defaultAgentId: resolved.defaultAgentId } : {}),
       ...(r.isActive ? { isActive: true } : {})
     })
@@ -287,13 +349,14 @@ export async function listOrcaWorkspaces(): Promise<{
     if (!resolved?.id) continue
     workspaces.push({
       id: resolved.id,
+      environment: envName,
       selector: resolved.selector,
       name: row.displayName || resolved.id,
       project: null,
       path: row.path || '',
       branch: row.branch || null,
       kind: 'worktree',
-      hostId: 'local',
+      hostId: envName,
       ...(resolved.defaultAgentId ? { defaultAgentId: resolved.defaultAgentId } : {})
     })
   }
@@ -319,17 +382,19 @@ export async function resolveOrcaWorktreeSelector(
   cwd: string | undefined,
   signal: AbortSignal,
   selectorHint?: string,
-  displayNameHint?: string
+  displayNameHint?: string,
+  environment = 'local'
 ): Promise<ResolvedOrcaWorkspace | null> {
+  const envName = environment.trim() || 'local'
   const [ps, listEnv] = await Promise.all([
     runOrcaJson<{ worktrees?: OrcaWorktreePsRow[] }>(
       orcaBin,
-      ['worktree', 'ps', '--environment', 'local'],
+      ['worktree', 'ps', '--environment', envName],
       signal
     ),
     runOrcaJson<{ worktrees?: OrcaWorktreeListRow[] }>(
       orcaBin,
-      ['worktree', 'list', '--environment', 'local'],
+      ['worktree', 'list', '--environment', envName],
       signal
     )
   ])
@@ -408,8 +473,10 @@ export async function resolveOrcaWorktreeSelector(
 async function inspectSession(
   orcaBin: string,
   orcaSessionId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  environment = 'local'
 ): Promise<{ show: OrcaShowResult | null; read: OrcaReadResult | null }> {
+  const envName = environment.trim() || 'local'
   const fullId = orcaSessionId.startsWith('orca_session_id:')
     ? orcaSessionId
     : `orca_session_id:${orcaSessionId}`
@@ -417,12 +484,12 @@ async function inspectSession(
   const [showEnv, readEnv] = await Promise.all([
     runOrcaJson<OrcaShowResult>(
       orcaBin,
-      ['agent', 'show', fullId, '--environment', 'local'],
+      ['agent', 'show', fullId, '--environment', envName],
       signal
     ),
     runOrcaJson<OrcaReadResult>(
       orcaBin,
-      ['agent', 'read', fullId, '--limit', '50', '--environment', 'local'],
+      ['agent', 'read', fullId, '--limit', '50', '--environment', envName],
       signal
     )
   ])
@@ -492,11 +559,13 @@ async function discoverNewSessionId(
   worktreeSelector: string,
   agentId: string,
   paneKey: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  environment = 'local'
 ): Promise<string | undefined> {
+  const envName = environment.trim() || 'local'
   for (let i = 0; i < 12 && !signal.aborted; i++) {
     const env = await runOrcaJson<{ agents?: OrcaShowPlace[] }>(orcaBin,
-      ['agent', 'list', '--environment', 'local', '--worktree', worktreeSelector], signal)
+      ['agent', 'list', '--environment', envName, '--worktree', worktreeSelector], signal)
     const row = env.result?.agents?.find(a => a.agent === agentId && a.paneKey === paneKey)
     if (row?.orcaSessionId) return normalizeUuid(row.orcaSessionId)
     await sleep(600, signal)
@@ -508,17 +577,19 @@ export async function listSelectableChats(
   workspaceId: string | undefined,
   cwd: string,
   agentId?: string,
-  selectorHint?: string
+  selectorHint?: string,
+  environment = 'local'
 ) {
+  const envName = environment.trim() || 'local'
   const signal = AbortSignal.timeout(8000)
   const bin = await resolveOrcaBinary()
   if (!bin) throw new Error('Orca CLI not found.')
-  const wt = await resolveOrcaWorktreeSelector(bin, workspaceId, cwd, signal, selectorHint)
-  if (!wt) throw new Error('No matching local Orca workspace.')
+  const wt = await resolveOrcaWorktreeSelector(bin, workspaceId, cwd, signal, selectorHint, undefined, envName)
+  if (!wt) throw new Error(`No matching Orca workspace in environment "${envName}".`)
   const effectiveAgent = agentId || wt.defaultAgentId
   const env = await runOrcaJson<{ agents?: OrcaShowPlace[] }>(
     bin,
-    ['agent', 'list', '--environment', 'local', '--worktree', wt.selector, '--state', 'done'],
+    ['agent', 'list', '--environment', envName, '--worktree', wt.selector, '--state', 'done'],
     signal
   )
   if (!env.ok) throw new Error(env.error?.message || 'Could not list Orca sessions.')
@@ -566,6 +637,7 @@ export async function runViaOrcaWorkspaceSession(params: {
   botName: string
   chatType?: FeishuChatType
   threadId?: string
+  environment?: string
   workspaceId?: string
   /** `--worktree` selector for the exact workspace (folder workspaces included). */
   workspaceSelector?: string
@@ -585,6 +657,7 @@ export async function runViaOrcaWorkspaceSession(params: {
 }): Promise<{ handledByOrca: boolean; resolvedAgentId?: string; resolvedCwd?: string; result?: AgentRunResult }> {
   const orcaBin = await resolveOrcaBinary()
   if (!orcaBin) return { handledByOrca: false }
+  const envName = params.environment?.trim() || 'local'
 
   const wt = await resolveOrcaWorktreeSelector(
     orcaBin,
@@ -592,7 +665,8 @@ export async function runViaOrcaWorkspaceSession(params: {
     params.workspacePath || params.cwd,
     params.signal,
     params.workspaceSelector,
-    params.workspaceName
+    params.workspaceName,
+    envName
   )
   if (!wt) {
     return { handledByOrca: false }
@@ -625,8 +699,10 @@ export async function runViaOrcaWorkspaceSession(params: {
   let resolvedAgentForPoll = effectiveAgentId
   let mailSubject: string | undefined
   let terminalBaseline: OrcaReadEntry[] = []
+  let baselineUpdatedAt = 0
+  let baselineLastMsg = ''
   if (activeBinding) {
-    const check = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal)
+    const check = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal, envName)
     const places = check.show?.places ?? []
     const place =
       places.find(
@@ -638,12 +714,14 @@ export async function runViaOrcaWorkspaceSession(params: {
           (!params.agentId.trim() || p.agent === params.agentId.trim()) &&
           (!p.worktreeId || !wt.id || p.worktreeId === wt.id)
       )
-    if (!place || !check.read) return { handledByOrca: true, resolvedAgentId: effectiveAgentId, resolvedCwd: wt.resolvedPath, result: { ok: false, text: '',
+    if (!place || (!check.read && place.kind !== 'terminal')) return { handledByOrca: true, resolvedAgentId: effectiveAgentId, resolvedCwd: wt.resolvedPath, result: { ok: false, text: '',
       error: 'Bound Orca session unavailable in this workspace. Select another session or send /new.' } }
-    if (place.state !== 'done' || check.read.state === 'working') return { handledByOrca: true, resolvedAgentId: effectiveAgentId, resolvedCwd: wt.resolvedPath,
+    if (place.state !== 'done' || check.read?.state === 'working') return { handledByOrca: true, resolvedAgentId: effectiveAgentId, resolvedCwd: wt.resolvedPath,
       result: { ok: false, text: '', error: 'Orca session is busy or waiting for input.' } }
     if (place.agent) resolvedAgentForPoll = place.agent
-    terminalBaseline = check.read.entries ?? []
+    terminalBaseline = check.read?.entries ?? []
+    baselineUpdatedAt = place.updatedAt ?? 0
+    baselineLastMsg = place.lastAssistantMessage?.trim() ?? ''
   }
 
   if (!activeBinding) {
@@ -660,7 +738,7 @@ export async function runViaOrcaWorkspaceSession(params: {
       'agent',
       'launch',
       '--environment',
-      'local',
+      envName,
       '--agent',
       effectiveAgentId,
       '--worktree',
@@ -676,7 +754,7 @@ export async function runViaOrcaWorkspaceSession(params: {
       orcaBin,
       launchArgs,
       params.signal,
-      wt.resolvedPath || params.cwd
+      envName === 'local' ? (wt.resolvedPath || params.cwd) : undefined
     )
 
     if (!launchEnv.ok || !launchEnv.result) {
@@ -700,7 +778,8 @@ export async function runViaOrcaWorkspaceSession(params: {
         wt.selector,
         effectiveAgentId,
         extracted.paneKey,
-        params.signal
+        params.signal,
+        envName
       )
     }
 
@@ -721,7 +800,7 @@ export async function runViaOrcaWorkspaceSession(params: {
     if (extracted.surface === 'chat') {
       void runOrcaJson(
         orcaBin,
-        ['chat', 'rename', '--environment', 'local', '--session', sessionId, '--name', tabTitle],
+        ['chat', 'rename', '--environment', envName, '--session', sessionId, '--name', tabTitle],
         params.signal
       ).catch(() => undefined)
     } else if (extracted.handle?.startsWith('term_')) {
@@ -731,7 +810,7 @@ export async function runViaOrcaWorkspaceSession(params: {
           'terminal',
           'rename',
           '--environment',
-          'local',
+          envName,
           '--terminal',
           extracted.handle,
           '--title',
@@ -764,8 +843,12 @@ export async function runViaOrcaWorkspaceSession(params: {
     const subject = `Feishu ${randomUUID()}`
     if (activeBinding.orcaSurface === 'chat') mailSubject = subject
     try {
-      await deliverChatMail(orcaBin, wt.selector, activeBinding.orcaSessionId, subject,
-        body, params.signal, (args, signal) => runOrcaJson(orcaBin, args, signal))
+      const targetAddress =
+        activeBinding.orcaSurface === 'terminal' && activeBinding.orcaHandle?.startsWith('term_')
+          ? activeBinding.orcaHandle
+          : `orca_session_id:${activeBinding.orcaSessionId}`
+      await deliverChatMail(orcaBin, wt.selector, targetAddress, subject,
+        body, params.signal, (args, signal) => runOrcaJson(orcaBin, args, signal), envName)
     } catch (err) {
       return { handledByOrca: true, resolvedAgentId: resolvedAgentForPoll, resolvedCwd: wt.resolvedPath, result: { ok: false, text: '', error: String(err) } }
     }
@@ -783,7 +866,7 @@ export async function runViaOrcaWorkspaceSession(params: {
     await sleep(650, params.signal)
     if (params.signal.aborted) break
 
-    const { show, read } = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal)
+    const { show, read } = await inspectSession(orcaBin, activeBinding.orcaSessionId, params.signal, envName)
     const places = show?.places ?? []
     const place =
       places.find(
@@ -806,9 +889,10 @@ export async function runViaOrcaWorkspaceSession(params: {
         e.kind === entries[i]?.kind && e.role === entries[i]?.role && e.text === entries[i]?.text)) overlap--
       start = overlap
     }
+    const hasTranscript = read !== null
     const userIdx = entries.findIndex((e, i) => i >= start && e.kind === 'message' && e.role === 'user' &&
       (!mailSubject || e.text?.split('\n').includes(`Subject: ${mailSubject}`)))
-    if (userIdx < 0 && params.existingBinding) continue
+    if (hasTranscript && userIdx < 0 && params.existingBinding) continue
     const later = entries.slice(userIdx >= 0 ? userIdx + 1 : start)
     const nextUser = later.findIndex(e => e.kind === 'message' && e.role === 'user')
     const afterUser = nextUser < 0 ? later : later.slice(0, nextUser)
@@ -870,9 +954,15 @@ export async function runViaOrcaWorkspaceSession(params: {
       }
     }
 
-    if (isSettled && (assistantText.length > 0 || userIdx >= 0)) {
-      const fallbackMsg = place?.lastAssistantMessage?.trim() ?? ''
-      const finalReply = assistantText || (!params.existingBinding ? fallbackMsg : '')
+    const fallbackMsg = place?.lastAssistantMessage?.trim() ?? ''
+    const hasNewFallbackMsg =
+      fallbackMsg.length > 0 &&
+      (!params.existingBinding ||
+        (place?.updatedAt ?? 0) > baselineUpdatedAt ||
+        fallbackMsg !== baselineLastMsg)
+
+    if (isSettled && (assistantText.length > 0 || userIdx >= 0 || (!hasTranscript && hasNewFallbackMsg))) {
+      const finalReply = assistantText || (hasNewFallbackMsg ? fallbackMsg : '')
       if (finalReply) {
         return {
           handledByOrca: true,

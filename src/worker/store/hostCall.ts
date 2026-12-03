@@ -1,6 +1,6 @@
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { HostCapabilitiesReport, WorkspaceOption } from '../../shared/types'
-import { listOrcaWorkspaces } from '../agents/orcaSessionRunner'
+import type { HostCapabilitiesReport, OrcaEnvironmentOption, WorkspaceOption } from '../../shared/types'
+import { listOrcaEnvironments, listOrcaWorkspaces } from '../agents/orcaSessionRunner'
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -78,6 +78,7 @@ function hostWorkspaceSelector(id: string, kind: 'worktree' | 'folder'): string 
 export async function readWorkspaceDefaults(
   orca: OrcaWorkerApi
 ): Promise<{
+  environments: OrcaEnvironmentOption[]
   defaultWorkspaceId: string
   defaultCwd: string
   workspaces: WorkspaceOption[]
@@ -85,23 +86,28 @@ export async function readWorkspaceDefaults(
   const hostWorkspaces: WorkspaceOption[] = []
   let focusedWorkspaceId = ''
 
+  const [environments] = await Promise.all([
+    listOrcaEnvironments().catch((): OrcaEnvironmentOption[] => [
+      { id: 'local', name: 'local', kind: 'local', connected: true }
+    ])
+  ])
+
   if (orca.host.has('workspace.list')) {
     try {
       const list = await callHostWithRetry(() => orca.host.call('workspace.list', {}))
       for (const ws of list.workspaces) {
-        // The bridge executes on this machine only; remote/paired hosts are not
-        // reachable through `orca ... --environment local`.
         if (ws.hostId && ws.hostId !== 'local') continue
         const kind = ws.kind === 'folder' ? 'folder' : 'worktree'
         hostWorkspaces.push({
           id: ws.id,
+          environment: 'local',
           selector: hostWorkspaceSelector(ws.id, kind),
           name: ws.name,
           project: ws.project ?? null,
           path: ws.path,
           branch: ws.branch,
           kind,
-          hostId: ws.hostId ?? null
+          hostId: 'local'
         })
       }
     } catch {
@@ -118,17 +124,21 @@ export async function readWorkspaceDefaults(
     }
   }
 
-  // `worktree ps/list` is the only source that carries `createdWithAgent`
-  // (the workspace's creation-time harness), so prefer it and merge in
-  // host-only rows such as folder workspaces.
-  const rich = await listOrcaWorkspaces().catch(() => null)
-  if (rich && rich.workspaces.length > 0) {
-    const merged = [...rich.workspaces]
-    const byId = new Map(merged.map((w) => [w.id, w]))
+  // Fetch local + every connected remote/SSH environment's workspaces in parallel
+  const connectedRemoteEnvs = environments.filter((e) => e.id !== 'local' && e.connected)
+  const [richLocal, ...remoteResults] = await Promise.all([
+    listOrcaWorkspaces('local').catch(() => null),
+    ...connectedRemoteEnvs.map((env) => listOrcaWorkspaces(env.id).catch(() => null))
+  ])
+
+  const localMerged: WorkspaceOption[] = []
+  if (richLocal && richLocal.workspaces.length > 0) {
+    localMerged.push(...richLocal.workspaces)
+    const byId = new Map(localMerged.map((w) => [w.id, w]))
     for (const hw of hostWorkspaces) {
       const existing = byId.get(hw.id)
       if (!existing) {
-        merged.push(hw)
+        localMerged.push(hw)
         byId.set(hw.id, hw)
       } else {
         if (!existing.selector) existing.selector = hw.selector
@@ -138,25 +148,32 @@ export async function readWorkspaceDefaults(
         if (existing.project == null) existing.project = hw.project
       }
     }
+  } else {
+    localMerged.push(...hostWorkspaces)
+  }
 
-    const activeId = focusedWorkspaceId || rich.defaultWorkspaceId
-    const active = merged.find((w) => w.id === activeId) ?? merged.find((w) => w.isActive) ?? merged[0]
-    for (const w of merged) {
-      if (w.id === activeId) w.isActive = true
-      else if (activeId) w.isActive = false
-    }
-    return {
-      defaultWorkspaceId: active?.id ?? '',
-      defaultCwd: active?.path ?? rich.defaultCwd,
-      workspaces: merged
+  const activeId = focusedWorkspaceId || richLocal?.defaultWorkspaceId || ''
+  const active =
+    localMerged.find((w) => w.id === activeId) ??
+    localMerged.find((w) => w.isActive) ??
+    localMerged[0]
+  for (const w of localMerged) {
+    if (w.id === activeId) w.isActive = true
+    else if (activeId) w.isActive = false
+  }
+
+  const remoteWorkspaces: WorkspaceOption[] = []
+  for (const res of remoteResults) {
+    if (res?.workspaces?.length) {
+      remoteWorkspaces.push(...res.workspaces)
     }
   }
 
-  const active = hostWorkspaces.find((w) => w.id === focusedWorkspaceId) ?? hostWorkspaces[0]
   return {
+    environments,
     defaultWorkspaceId: active?.id ?? '',
-    defaultCwd: active?.path ?? '',
-    workspaces: hostWorkspaces
+    defaultCwd: active?.path ?? richLocal?.defaultCwd ?? '',
+    workspaces: [...localMerged, ...remoteWorkspaces]
   }
 }
 

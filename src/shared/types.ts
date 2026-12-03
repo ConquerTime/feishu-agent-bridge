@@ -54,6 +54,8 @@ export interface BotConfig {
   agentId: string
   /** Optional model override passed to the Agent CLI (empty = CLI default). */
   model: string
+  /** Orca execution environment ('local' or remote/SSH environment id/name). */
+  environment: string
   /** Exact Orca workspace / worktree ID (distinguishes multiple workspaces under the same path); empty = active workspace. */
   workspaceId: string
   /** Working directory fallback; derived automatically from the bound Orca workspace. */
@@ -124,6 +126,7 @@ export interface BotCreateInput {
   systemPrompt?: string
   agentId?: string
   model?: string
+  environment?: string
   workspaceId?: string
   cwd?: string
   contextDir?: string
@@ -153,6 +156,7 @@ export interface BotUpdateInput {
   systemPrompt?: string
   agentId?: string
   model?: string
+  environment?: string
   workspaceId?: string
   cwd?: string
   contextDir?: string
@@ -299,13 +303,26 @@ export interface HostCapabilitiesReport {
   secretsProtection: 'os-keyring' | 'unavailable' | 'unknown'
 }
 
+export interface OrcaEnvironmentOption {
+  /** 'local' or remote Orca environment name/id accepted by `orca ... --environment`. */
+  id: string
+  /** Human-readable display name (e.g. 'local' or 'evan'). */
+  name: string
+  kind: 'local' | 'ssh' | 'remote'
+  connected: boolean
+}
+
 export interface WorkspaceOption {
   /** Exact Orca workspace id: `<repo-id>::<path>` for worktrees, `folder:<uuid>` for folder workspaces. */
   id: string
+  /** Orca execution environment this workspace belongs to ('local' or remote env name/id). */
+  environment?: string
   /** Selector accepted by `orca ... --worktree` (e.g. `id:<repo-id>::<path>` / `folder:<uuid>`). */
   selector?: string
   name: string
   project?: string | null
+  /** Orca Bot name when this workspace is a Bot Home (e.g. 'iServer'). */
+  bot?: string | null
   path: string
   branch: string | null
   kind?: 'worktree' | 'folder'
@@ -319,6 +336,7 @@ export interface BridgeSnapshot {
   bots: BotView[]
   agents: AgentInfo[]
   capabilities: HostCapabilitiesReport
+  environments: OrcaEnvironmentOption[]
   defaultWorkspaceId: string
   defaultCwd: string
   workspaces: WorkspaceOption[]

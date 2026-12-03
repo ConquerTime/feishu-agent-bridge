@@ -113,6 +113,7 @@ export function App() {
   const [draftSystemPrompt, setDraftSystemPrompt] = useState('')
   const [draftAgentId, setDraftAgentId] = useState('')
   const [draftModel, setDraftModel] = useState('')
+  const [draftEnvironment, setDraftEnvironment] = useState('local')
   const [draftWorkspaceId, setDraftWorkspaceId] = useState('')
   const [draftCwd, setDraftCwd] = useState('')
   const [draftContextDir, setDraftContextDir] = useState('')
@@ -165,6 +166,7 @@ export function App() {
     setDraftSystemPrompt(c.systemPrompt)
     setDraftAgentId(c.agentId)
     setDraftModel(c.model ?? '')
+    setDraftEnvironment(c.environment || 'local')
     setDraftWorkspaceId(c.workspaceId ?? '')
     setDraftCwd(c.cwd)
     setDraftContextDir(c.contextDir ?? '')
@@ -201,6 +203,7 @@ export function App() {
       draftSystemPrompt !== c.systemPrompt ||
       draftAgentId !== c.agentId ||
       draftModel !== (c.model ?? '') ||
+      draftEnvironment !== (c.environment || 'local') ||
       draftWorkspaceId !== (c.workspaceId ?? '') ||
       draftCwd !== c.cwd ||
       draftContextDir !== (c.contextDir ?? '') ||
@@ -232,6 +235,7 @@ export function App() {
     draftSystemPrompt,
     draftAgentId,
     draftModel,
+    draftEnvironment,
     draftWorkspaceId,
     draftCwd,
     draftContextDir,
@@ -340,6 +344,8 @@ export function App() {
     }
   }, [])
 
+  const handleSaveBotRef = useRef<() => Promise<void>>(async () => undefined)
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -347,9 +353,9 @@ export function App() {
         setConfirmDeleteId(null)
         setConfirmClearSessions(null)
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
         if (selectedBot && isDirty && !saving) {
-          e.preventDefault()
-          void handleSaveBot()
+          void handleSaveBotRef.current()
         }
       }
     }
@@ -390,6 +396,7 @@ export function App() {
         systemPrompt: draftSystemPrompt,
         agentId: draftAgentId,
         model: draftModel.trim(),
+        environment: draftEnvironment || 'local',
         workspaceId: draftWorkspaceId,
         cwd: draftWorkspaceId ? (selectedWorkspace?.path ?? draftCwd.trim()) : '',
         contextDir: draftContextDir.trim(),
@@ -425,6 +432,7 @@ export function App() {
       setSaving(false)
     }
   }
+  handleSaveBotRef.current = handleSaveBot
 
   const handleToggleBot = async (bot: BotView, e?: Event) => {
     e?.stopPropagation()
@@ -502,11 +510,17 @@ export function App() {
     return missing
   }, [snapshot?.capabilities])
 
+  const envWorkspaces = useMemo(() => {
+    if (!snapshot) return []
+    const targetEnv = draftEnvironment || 'local'
+    return snapshot.workspaces.filter((w) => (w.environment || 'local') === targetEnv)
+  }, [snapshot, draftEnvironment])
+
   const selectedWorkspace = useMemo(() => {
     if (!snapshot) return undefined
-    const wanted = draftWorkspaceId || snapshot.defaultWorkspaceId
-    return snapshot.workspaces.find((w) => w.id === wanted)
-  }, [snapshot, draftWorkspaceId])
+    const wanted = draftWorkspaceId || (draftEnvironment === 'local' ? snapshot.defaultWorkspaceId : '')
+    return envWorkspaces.find((w) => w.id === wanted) ?? snapshot.workspaces.find((w) => w.id === wanted)
+  }, [snapshot, envWorkspaces, draftEnvironment, draftWorkspaceId])
 
   const effectiveAgentId = draftAgentId || selectedWorkspace?.defaultAgentId || ''
   const agentDisplayName = (id: string): string =>
@@ -1045,8 +1059,39 @@ export function App() {
                     </div>
 
                     <div class="fab-field">
+                      <label class="fab-label">{t.environmentLabel}</label>
+                      <select
+                        class="fab-select"
+                        value={draftEnvironment}
+                        onChange={(e) => {
+                          const nextEnv = e.currentTarget.value || 'local'
+                          setDraftEnvironment(nextEnv)
+                          const nextList = snapshot.workspaces.filter(
+                            (w) => (w.environment || 'local') === nextEnv
+                          )
+                          const first = nextList.find((w) => w.isActive) ?? nextList[0]
+                          setDraftWorkspaceId(first?.id ?? '')
+                          setDraftCwd(first?.path ?? '')
+                          setDraftAgentId('')
+                        }}
+                      >
+                        {(snapshot.environments?.length
+                          ? snapshot.environments
+                          : [{ id: 'local', name: 'local', kind: 'local' as const, connected: true }]
+                        ).map((env) => (
+                          <option key={env.id} value={env.id}>
+                            {env.id === 'local'
+                              ? t.environmentLocal
+                              : `${env.name} (${env.kind === 'ssh' ? t.environmentSsh : t.environmentRemote} · ${env.connected ? t.environmentConnected : t.environmentOffline})`}
+                          </option>
+                        ))}
+                      </select>
+                      <span class="fab-hint">{t.environmentHint}</span>
+                    </div>
+
+                    <div class="fab-field">
                       <label class="fab-label">{t.workspaceLabel}</label>
-                      {snapshot.workspaces.length === 0 ? (
+                      {envWorkspaces.length === 0 ? (
                         <div class="fab-hint">{t.noWorkspacesDetected}</div>
                       ) : (
                         <select
@@ -1059,12 +1104,12 @@ export function App() {
                             // created with. The user can still pick an explicit
                             // override afterwards.
                             if (id) setDraftAgentId('')
-                            const ws = snapshot.workspaces.find((w) => w.id === id)
+                            const ws = envWorkspaces.find((w) => w.id === id)
                             setDraftCwd(ws?.path ?? '')
                           }}
                         >
                           <option value="">{t.followActiveWorkspace}</option>
-                          {snapshot.workspaces.map((ws) => (
+                          {envWorkspaces.map((ws) => (
                             <option key={ws.id} value={ws.id}>
                               {ws.project ? `${ws.project} / ` : ''}
                               {ws.name}
@@ -1526,6 +1571,7 @@ export function App() {
           t={t}
           locale={locale}
           agents={snapshot?.agents ?? []}
+          environments={snapshot?.environments ?? []}
           workspaces={snapshot?.workspaces ?? []}
           defaultWorkspaceId={snapshot?.defaultWorkspaceId ?? ''}
           defaultCwd={snapshot?.defaultCwd ?? ''}
