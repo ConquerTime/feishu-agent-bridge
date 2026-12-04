@@ -94,6 +94,9 @@ export class BotStore {
       contextDir: cfg.contextDir ?? '',
       replyFormat: cfg.replyFormat ?? 'card',
       reactionEnabled: cfg.reactionEnabled ?? true,
+      proactiveAlerts: cfg.proactiveAlerts ?? true,
+      autoFetchThreadContext: cfg.autoFetchThreadContext ?? true,
+      autoArtifactOnLongReply: cfg.autoArtifactOnLongReply ?? true,
       timeoutSec,
       triggers: { ...DEFAULT_TRIGGER_RULES, ...(cfg.triggers ?? {}) }
     }
@@ -392,6 +395,9 @@ export class BotStore {
       triggers: { ...DEFAULT_TRIGGER_RULES, ...(input.triggers ?? {}) },
       replyFormat: input.replyFormat ?? 'card',
       reactionEnabled: input.reactionEnabled ?? true,
+      proactiveAlerts: input.proactiveAlerts ?? true,
+      autoFetchThreadContext: input.autoFetchThreadContext ?? true,
+      autoArtifactOnLongReply: input.autoArtifactOnLongReply ?? true,
       replyStyle: input.replyStyle ?? 'stream',
       safetyMode: input.safetyMode ?? 'confirm',
       timeoutSec: input.timeoutSec ?? DEFAULT_TASK_TIMEOUT_SEC,
@@ -443,6 +449,16 @@ export class BotStore {
       replyFormat: input.replyFormat ?? existing.replyFormat ?? 'card',
       reactionEnabled:
         input.reactionEnabled !== undefined ? input.reactionEnabled : (existing.reactionEnabled ?? true),
+      proactiveAlerts:
+        input.proactiveAlerts !== undefined ? input.proactiveAlerts : (existing.proactiveAlerts ?? true),
+      autoFetchThreadContext:
+        input.autoFetchThreadContext !== undefined
+          ? input.autoFetchThreadContext
+          : (existing.autoFetchThreadContext ?? true),
+      autoArtifactOnLongReply:
+        input.autoArtifactOnLongReply !== undefined
+          ? input.autoArtifactOnLongReply
+          : (existing.autoArtifactOnLongReply ?? true),
       replyStyle: input.replyStyle ?? existing.replyStyle,
       safetyMode: input.safetyMode ?? existing.safetyMode,
       timeoutSec: input.timeoutSec ?? existing.timeoutSec,

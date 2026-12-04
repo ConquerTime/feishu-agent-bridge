@@ -179,6 +179,9 @@ export function validateBotCreateInput(raw: unknown): BotCreateInput {
     triggers: parsePartialTriggers(raw.triggers),
     replyFormat: parseReplyFormat(raw.replyFormat),
     reactionEnabled: parseBoolean(raw.reactionEnabled, 'reactionEnabled'),
+    proactiveAlerts: parseBoolean(raw.proactiveAlerts, 'proactiveAlerts'),
+    autoFetchThreadContext: parseBoolean(raw.autoFetchThreadContext, 'autoFetchThreadContext'),
+    autoArtifactOnLongReply: parseBoolean(raw.autoArtifactOnLongReply, 'autoArtifactOnLongReply'),
     replyStyle: parseReplyStyle(raw.replyStyle),
     safetyMode: parseSafetyMode(raw.safetyMode),
     timeoutSec: parseNumberRange(
@@ -228,6 +231,15 @@ export function validateBotUpdateInput(raw: unknown): BotUpdateInput {
   if (raw.replyFormat !== undefined) out.replyFormat = parseReplyFormat(raw.replyFormat)
   if (raw.reactionEnabled !== undefined) {
     out.reactionEnabled = parseBoolean(raw.reactionEnabled, 'reactionEnabled')
+  }
+  if (raw.proactiveAlerts !== undefined) {
+    out.proactiveAlerts = parseBoolean(raw.proactiveAlerts, 'proactiveAlerts')
+  }
+  if (raw.autoFetchThreadContext !== undefined) {
+    out.autoFetchThreadContext = parseBoolean(raw.autoFetchThreadContext, 'autoFetchThreadContext')
+  }
+  if (raw.autoArtifactOnLongReply !== undefined) {
+    out.autoArtifactOnLongReply = parseBoolean(raw.autoArtifactOnLongReply, 'autoArtifactOnLongReply')
   }
   if (raw.replyStyle !== undefined) out.replyStyle = parseReplyStyle(raw.replyStyle)
   if (raw.safetyMode !== undefined) out.safetyMode = parseSafetyMode(raw.safetyMode)

@@ -2,6 +2,15 @@
 
 All notable changes to **Feishu Agent Bridge** will be documented in this file.
 
+## [0.3.2] - 2026-12-04
+
+### Added
+- Proactive Orca status alerts: subscribes to `agent.status.changed` (`agent:read` capability) and pushes interactive alert cards to Feishu when a bound Orca agent becomes `blocked`, `waiting`, or `done`.
+- Inline `🛑 停止` button on streaming reply cards to cancel running tasks directly from Feishu, plus a Card 2.0 workspace switcher dropdown on `/start` cards.
+- Group and topic context auto-fetch: automatically fetches recent chat messages via `im.v1.message.list` when @mentioned in group/topic chats (with graceful fallback when permission is unavailable).
+- Long-reply Orca Artifact publishing: automatically publishes long replies (>3500 chars) via `orca artifacts share` and attaches the Artifact link alongside a concise summary.
+- Collapsed-by-default **Advanced / Developer Features** section in the plugin panel to toggle `proactiveAlerts`, `autoFetchThreadContext`, and `autoArtifactOnLongReply` per bot (all enabled by default).
+
 ## [0.3.1] - 2026-12-03
 
 ### Added

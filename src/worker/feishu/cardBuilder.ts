@@ -48,6 +48,17 @@ export interface FollowUpButtonContext {
   suggestions: string[]
 }
 
+export interface StopButtonContext {
+  botId: string
+  sessionKey: string
+}
+
+export interface WorkspaceSwitcherContext {
+  botId: string
+  currentWorkspaceId?: string
+  workspaces: Array<{ id: string; label: string }>
+}
+
 export interface ReplyCardOptions {
   title: string
   body: string
@@ -61,6 +72,8 @@ export interface ReplyCardOptions {
   processNotes?: string[]
   images?: UploadedReplyImage[]
   groupFollowUps?: FollowUpButtonContext
+  stopContext?: StopButtonContext
+  workspaceSwitcher?: WorkspaceSwitcherContext
 }
 
 /**
@@ -202,6 +215,62 @@ export function buildReplyCard(params: ReplyCardOptions): string {
     })
   }
 
+  // Inline stop button for active streaming/thinking cards (removed on finalize)
+  if (params.status === 'streaming' && params.stopContext) {
+    elements.push({
+      tag: 'column_set',
+      flex_mode: 'flow',
+      horizontal_spacing: '8px',
+      columns: [
+        {
+          tag: 'column',
+          width: 'auto',
+          elements: [
+            {
+              tag: 'button',
+              text: { tag: 'plain_text', content: '🛑 停止' },
+              type: 'danger',
+              size: 'small',
+              behaviors: [
+                {
+                  type: 'callback',
+                  value: {
+                    action: 'fab_stop_task',
+                    botId: params.stopContext.botId,
+                    sessionKey: params.stopContext.sessionKey
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    })
+  }
+
+  // Interactive workspace switcher dropdown (used on /start status card)
+  if (params.workspaceSwitcher && params.workspaceSwitcher.workspaces.length > 0) {
+    const wsCtx = params.workspaceSwitcher
+    elements.push({
+      tag: 'select_static',
+      placeholder: { tag: 'plain_text', content: '切换绑定的 Orca 工作区…' },
+      ...(wsCtx.currentWorkspaceId ? { initial_option: wsCtx.currentWorkspaceId } : {}),
+      options: wsCtx.workspaces.slice(0, 50).map((ws) => ({
+        text: { tag: 'plain_text', content: ws.label },
+        value: ws.id
+      })),
+      behaviors: [
+        {
+          type: 'callback',
+          value: {
+            action: 'fab_switch_workspace',
+            botId: wsCtx.botId
+          }
+        }
+      ]
+    })
+  }
+
   if (params.footer) {
     elements.push({
       tag: 'markdown',
@@ -226,6 +295,42 @@ export function buildReplyCard(params: ReplyCardOptions): string {
     },
     body: {
       elements
+    }
+  })
+}
+
+export function buildProactiveAlertCard(params: {
+  botName: string
+  status: 'blocked' | 'waiting' | 'done'
+  sessionId: string
+  summary?: string
+}): string {
+  const isDone = params.status === 'done'
+  const template = isDone ? 'green' : 'orange'
+  const title = isDone
+    ? `✅ ${params.botName} · Orca 任务已完成`
+    : `⚠️ ${params.botName} · Orca 智能体等待介入`
+  const defaultBody = isDone
+    ? `Orca 会话 \`${params.sessionId.slice(0, 8)}\` 已完成执行，你可以继续发送消息查看结果或下达下一步指令。`
+    : `Orca 会话 \`${params.sessionId.slice(0, 8)}\` 当前处于 **${params.status}** 状态，需要你在 Orca 中确认或输入。`
+
+  return JSON.stringify({
+    schema: '2.0',
+    config: {
+      wide_screen_mode: true,
+      update_multi: true
+    },
+    header: {
+      template,
+      title: { tag: 'plain_text', content: title }
+    },
+    body: {
+      elements: [
+        {
+          tag: 'markdown',
+          content: params.summary?.trim() || defaultBody
+        }
+      ]
     }
   })
 }
@@ -515,6 +620,7 @@ export class StreamingCardSession {
   private readonly botId: string
   private cardId?: string
   private messageId?: string
+  private sessionKey?: string
   private seq = 0
   private chain: Promise<void> = Promise.resolve()
   private lastStreamAt = 0
@@ -539,7 +645,12 @@ export class StreamingCardSession {
     footer?: string
     voiceTranscript?: string
     mergedCount?: number
+    sessionKey?: string
   }): Promise<string | undefined> {
+    this.sessionKey = params.sessionKey
+    const stopContext = this.sessionKey
+      ? { botId: this.botId, sessionKey: this.sessionKey }
+      : undefined
     const initialJson = buildReplyCard({
       title: params.title,
       body: params.initialBody,
@@ -547,7 +658,8 @@ export class StreamingCardSession {
       streamingMode: true,
       footer: params.footer,
       voiceTranscript: params.voiceTranscript,
-      mergedCount: params.mergedCount
+      mergedCount: params.mergedCount,
+      stopContext
     })
 
     // Try CardKit 2.0 entity creation first for native typewriter streaming
@@ -588,7 +700,8 @@ export class StreamingCardSession {
       status: 'streaming',
       footer: params.footer,
       voiceTranscript: params.voiceTranscript,
-      mergedCount: params.mergedCount
+      mergedCount: params.mergedCount,
+      stopContext
     })
     this.messageId = await sendCardReply(this.client, {
       chatId: params.chatId,
@@ -657,7 +770,10 @@ export class StreamingCardSession {
               voiceTranscript: params.voiceTranscript,
               mergedCount: params.mergedCount,
               steps: params.steps,
-              processNotes: params.notes
+              processNotes: params.notes,
+              ...(this.sessionKey
+                ? { stopContext: { botId: this.botId, sessionKey: this.sessionKey } }
+                : {})
             })
           )
         }

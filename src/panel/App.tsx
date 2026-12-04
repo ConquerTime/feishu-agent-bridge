@@ -132,6 +132,9 @@ export function App() {
   const [draftTimeoutSec, setDraftTimeoutSec] = useState(DEFAULT_TASK_TIMEOUT_SEC)
   const [draftMaxConcurrency, setDraftMaxConcurrency] = useState(2)
   const [draftMaxHistoryTurns, setDraftMaxHistoryTurns] = useState(10)
+  const [draftProactiveAlerts, setDraftProactiveAlerts] = useState(true)
+  const [draftAutoFetchThreadContext, setDraftAutoFetchThreadContext] = useState(true)
+  const [draftAutoArtifactOnLongReply, setDraftAutoArtifactOnLongReply] = useState(true)
 
   const [saving, setSaving] = useState(false)
   const [refreshingAgents, setRefreshingAgents] = useState(false)
@@ -185,6 +188,9 @@ export function App() {
     setDraftTimeoutSec(c.timeoutSec)
     setDraftMaxConcurrency(c.maxConcurrency)
     setDraftMaxHistoryTurns(c.maxHistoryTurns)
+    setDraftProactiveAlerts(c.proactiveAlerts ?? true)
+    setDraftAutoFetchThreadContext(c.autoFetchThreadContext ?? true)
+    setDraftAutoArtifactOnLongReply(c.autoArtifactOnLongReply ?? true)
     setBotTestResult(null)
     setSaveError('')
   }, [selectedBot?.config.id, selectedBot?.config.updatedAt])
@@ -221,7 +227,10 @@ export function App() {
       draftSafetyMode !== c.safetyMode ||
       draftTimeoutSec !== c.timeoutSec ||
       draftMaxConcurrency !== c.maxConcurrency ||
-      draftMaxHistoryTurns !== c.maxHistoryTurns
+      draftMaxHistoryTurns !== c.maxHistoryTurns ||
+      draftProactiveAlerts !== (c.proactiveAlerts ?? true) ||
+      draftAutoFetchThreadContext !== (c.autoFetchThreadContext ?? true) ||
+      draftAutoArtifactOnLongReply !== (c.autoArtifactOnLongReply ?? true)
     )
   }, [
     selectedBot,
@@ -253,7 +262,10 @@ export function App() {
     draftSafetyMode,
     draftTimeoutSec,
     draftMaxConcurrency,
-    draftMaxHistoryTurns
+    draftMaxHistoryTurns,
+    draftProactiveAlerts,
+    draftAutoFetchThreadContext,
+    draftAutoArtifactOnLongReply
   ])
 
   useEffect(() => {
@@ -419,7 +431,10 @@ export function App() {
           Math.max(MIN_TASK_TIMEOUT_SEC, Number(draftTimeoutSec) || DEFAULT_TASK_TIMEOUT_SEC)
         ),
         maxConcurrency: Math.min(10, Math.max(1, Number(draftMaxConcurrency) || 2)),
-        maxHistoryTurns: Math.min(50, Math.max(1, Number(draftMaxHistoryTurns) || 10))
+        maxHistoryTurns: Math.min(50, Math.max(1, Number(draftMaxHistoryTurns) || 10)),
+        proactiveAlerts: draftProactiveAlerts,
+        autoFetchThreadContext: draftAutoFetchThreadContext,
+        autoArtifactOnLongReply: draftAutoArtifactOnLongReply
       }
       await requestWorker('bots.update', payload)
       setDraftAppSecret('')
@@ -1383,6 +1398,35 @@ export function App() {
                       </div>
                     </div>
                   </div>
+
+                  <details class="fab-details">
+                    <summary class="fab-details-summary">
+                      <span class="fab-details-chevron" aria-hidden="true" />
+                      <span class="fab-card-title">{t.advancedSection}</span>
+                    </summary>
+                    <div class="fab-details-body">
+                      <div class="fab-setting-list">
+                        <CheckboxRow
+                          checked={draftProactiveAlerts}
+                          onChange={setDraftProactiveAlerts}
+                          label={t.proactiveAlerts}
+                          hint={t.proactiveAlertsHint}
+                        />
+                        <CheckboxRow
+                          checked={draftAutoFetchThreadContext}
+                          onChange={setDraftAutoFetchThreadContext}
+                          label={t.autoFetchThreadContext}
+                          hint={t.autoFetchThreadContextHint}
+                        />
+                        <CheckboxRow
+                          checked={draftAutoArtifactOnLongReply}
+                          onChange={setDraftAutoArtifactOnLongReply}
+                          label={t.autoArtifactOnLongReply}
+                          hint={t.autoArtifactOnLongReplyHint}
+                        />
+                      </div>
+                    </div>
+                  </details>
                 </>
               )}
 

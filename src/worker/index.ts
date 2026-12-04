@@ -3,7 +3,8 @@ import '../shared/protocol'
 import type {
   BotView,
   BridgeSnapshot,
-  HostCapabilitiesReport
+  HostCapabilitiesReport,
+  OrcaAgentStatusChangedEvent
 } from '../shared/types'
 import {
   validateBotCreateInput,
@@ -102,6 +103,29 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
 
   pipeline.attachBotManager(botManager)
+
+  let agentStatusSub: { dispose(): void } | undefined
+  try {
+    agentStatusSub = orca.events?.on?.(
+      'agent.status.changed',
+      (event: OrcaAgentStatusChangedEvent) => {
+        const handler = (
+          pipeline as {
+            handleOrcaAgentStatusChanged?: (
+              evt: OrcaAgentStatusChangedEvent
+            ) => Promise<void> | void
+          }
+        ).handleOrcaAgentStatusChanged
+        if (typeof handler === 'function') {
+          void Promise.resolve(handler.call(pipeline, event)).catch((err) => {
+            logs.warn('worker', `Failed to handle agent.status.changed: ${String(err)}`)
+          })
+        }
+      }
+    )
+  } catch (err) {
+    logs.warn('worker', `Failed to subscribe to agent.status.changed: ${String(err)}`)
+  }
 
   const toBotView = (id: string): BotView => {
     const config = botStore.getConfig(id)
@@ -386,6 +410,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   activeTeardown = async () => {
     logs.info('worker', 'Worker shutting down, closing Feishu sockets...')
+    try {
+      agentStatusSub?.dispose()
+    } catch {
+      // Ignore
+    }
     qrOnboarding.cancelAll()
     await botManager.stopAll()
   }

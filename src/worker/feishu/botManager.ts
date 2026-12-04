@@ -30,6 +30,20 @@ export type CardActionPayload =
       operatorOpenId: string
       openMessageId?: string
     }
+  | {
+      botId: string
+      action: 'fab_stop_task'
+      sessionKey: string
+      operatorOpenId: string
+      openMessageId?: string
+    }
+  | {
+      botId: string
+      action: 'fab_switch_workspace'
+      workspaceId: string
+      operatorOpenId: string
+      openMessageId?: string
+    }
 
 export interface CardActionResponse {
   toast?: { type: 'info' | 'success' | 'warning' | 'error'; content: string }
@@ -207,7 +221,7 @@ export class FeishuBotManager {
         const evt = rawData as {
           operator?: { open_id?: string }
           context?: { open_message_id?: string; open_chat_id?: string }
-          action?: { value?: Record<string, unknown> }
+          action?: { value?: Record<string, unknown>; option?: string }
         }
         const val = evt?.action?.value
         if (!val || typeof val.action !== 'string') {
@@ -215,6 +229,35 @@ export class FeishuBotManager {
         }
 
         try {
+          if (val.action === 'fab_stop_task' && typeof val.sessionKey === 'string') {
+            return await this.handlers.onCardAction(latestCfg, client, {
+              botId,
+              action: 'fab_stop_task',
+              sessionKey: val.sessionKey,
+              operatorOpenId: evt.operator?.open_id ?? '',
+              openMessageId: evt.context?.open_message_id
+            })
+          }
+
+          if (val.action === 'fab_switch_workspace') {
+            const workspaceId =
+              typeof evt.action?.option === 'string' && evt.action.option.trim()
+                ? evt.action.option.trim()
+                : typeof val.workspaceId === 'string'
+                  ? val.workspaceId.trim()
+                  : ''
+            if (!workspaceId) {
+              return { toast: { type: 'warning', content: '未选择有效工作区' } }
+            }
+            return await this.handlers.onCardAction(latestCfg, client, {
+              botId,
+              action: 'fab_switch_workspace',
+              workspaceId,
+              operatorOpenId: evt.operator?.open_id ?? '',
+              openMessageId: evt.context?.open_message_id
+            })
+          }
+
           if (val.action === 'followup' && typeof val.prompt === 'string') {
             const chatId =
               typeof val.chatId === 'string' && val.chatId

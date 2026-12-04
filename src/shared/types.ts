@@ -67,6 +67,12 @@ export interface BotConfig {
   replyFormat: ReplyFormat
   /** Add a temporary "working" reaction to the user's message; removed when the task ends. */
   reactionEnabled: boolean
+  /** Proactively push Orca agent blocked/done alerts to Feishu. */
+  proactiveAlerts: boolean
+  /** Automatically fetch recent group/topic messages as context on @mention. */
+  autoFetchThreadContext: boolean
+  /** Automatically publish long replies as an Orca Artifact link. */
+  autoArtifactOnLongReply: boolean
   replyStyle: ReplyStyle
   safetyMode: SafetyMode
   /** Max single task duration in seconds (10..600). */
@@ -133,6 +139,9 @@ export interface BotCreateInput {
   triggers?: Partial<BotTriggerRules>
   replyFormat?: ReplyFormat
   reactionEnabled?: boolean
+  proactiveAlerts?: boolean
+  autoFetchThreadContext?: boolean
+  autoArtifactOnLongReply?: boolean
   replyStyle?: ReplyStyle
   safetyMode?: SafetyMode
   timeoutSec?: number
@@ -163,6 +172,9 @@ export interface BotUpdateInput {
   triggers?: Partial<BotTriggerRules>
   replyFormat?: ReplyFormat
   reactionEnabled?: boolean
+  proactiveAlerts?: boolean
+  autoFetchThreadContext?: boolean
+  autoArtifactOnLongReply?: boolean
   replyStyle?: ReplyStyle
   safetyMode?: SafetyMode
   timeoutSec?: number
@@ -330,6 +342,22 @@ export interface WorkspaceOption {
   /** Agent the workspace was created with, or the first agent currently open in it. */
   defaultAgentId?: string
   isActive?: boolean
+}
+
+export interface OrcaAgentStatusChangedEvent {
+  workspaceId: string | null
+  workspaceListId?: string
+  paneKey: string
+  terminalId?: string
+  title?: string
+  state: 'working' | 'blocked' | 'waiting' | 'done'
+  receivedAt: number
+  mainAgent?: {
+    state: 'working' | 'blocked' | 'waiting' | 'done'
+    outcome?: 'success' | 'failure' | 'cancellation' | 'superseded' | 'interruption' | 'unconfirmed'
+    stateStartedAt: number
+  }
+  sessionId?: string
 }
 
 export interface BridgeSnapshot {

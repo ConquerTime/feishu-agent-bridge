@@ -1,13 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import type * as Lark from '@larksuiteoapi/node-sdk'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { BotConfig, FeishuChatType, ReplyFormat, TaskHistoryItem } from '../shared/types'
+import type {
+  BotConfig,
+  FeishuChatType,
+  OrcaAgentStatusChangedEvent,
+  ReplyFormat,
+  TaskHistoryItem
+} from '../shared/types'
 import type { AgentRegistry } from './agents/adapters'
+import { shareOrcaArtifact } from './agents/orcaArtifacts'
 import { listSelectableChats } from './agents/orcaSessionRunner'
 import type { AgentProcessStep, AgentStreamUpdate } from './agents/types'
 import type { CardActionPayload, CardActionResponse, FeishuBotManager } from './feishu/botManager'
 import {
   buildConfirmCard,
+  buildProactiveAlertCard,
   buildReplyCard,
   sendCardReply,
   sendMarkdownBubbleReply,
@@ -15,6 +23,7 @@ import {
   sendTextReply,
   StreamingCardSession
 } from './feishu/cardBuilder'
+import { fetchRecentChatContext } from './feishu/contextFetcher'
 import { extractAiFollowUps, pushFeishuFollowUps } from './feishu/followUp'
 import type { ParsedFeishuMessage } from './feishu/messageParser'
 import { enrichIncomingMessage } from './feishu/multimodal'
@@ -287,6 +296,20 @@ export class MessagePipeline {
       return
     }
 
+    let finalPrompt = promptText
+    if (bot.autoFetchThreadContext !== false && msg.chatType !== 'p2p') {
+      const recentContext = await fetchRecentChatContext({
+        client,
+        chatId: msg.chatId,
+        threadId: msg.threadId,
+        currentMessageId: msg.messageId,
+        limit: 10
+      })
+      if (recentContext) {
+        finalPrompt = `${recentContext}\n\n${promptText}`
+      }
+    }
+
     await this.dispatchPrompt({
       bot,
       client,
@@ -296,7 +319,7 @@ export class MessagePipeline {
       replyToMessageId: msg.messageId,
       senderOpenId: msg.senderOpenId,
       sessionKey,
-      prompt: promptText,
+      prompt: finalPrompt,
       voiceTranscript: enriched.voiceTranscript,
       mergedCount: enriched.mergedCount,
       hasImages: enriched.downloadedImages.length > 0,
@@ -670,9 +693,11 @@ export class MessagePipeline {
 
       const rec = this.sessions.get(bot.id, sessionKey)
       const wsInfo = await readWorkspaceDefaults(this.orca)
+      const botEnv = bot.environment?.trim() || 'local'
+      const envWorkspaces = wsInfo.workspaces.filter((w) => (w.environment || 'local') === botEnv)
       const matchedWs = bot.workspaceId.trim()
-        ? wsInfo.workspaces.find((w) => w.id === bot.workspaceId.trim())
-        : wsInfo.workspaces.find((w) => w.id === wsInfo.defaultWorkspaceId)
+        ? envWorkspaces.find((w) => w.id === bot.workspaceId.trim())
+        : envWorkspaces.find((w) => w.id === wsInfo.defaultWorkspaceId) ?? envWorkspaces[0]
       const activeAgent =
         rec?.agentIdOverride ||
         bot.agentId ||
@@ -704,7 +729,18 @@ export class MessagePipeline {
           cardJson: buildReplyCard({
             title: `${bot.name} · Ready`,
             body: welcomeLines.join('\n'),
-            status: 'done'
+            status: 'done',
+            workspaceSwitcher:
+              envWorkspaces.length > 0
+                ? {
+                    botId: bot.id,
+                    currentWorkspaceId: matchedWs?.id,
+                    workspaces: envWorkspaces.map((w) => ({
+                      id: w.id,
+                      label: `${w.project ? `${w.project} / ` : ''}${w.name}`
+                    }))
+                  }
+                : undefined
           })
         })
       } else {
@@ -804,11 +840,110 @@ export class MessagePipeline {
     })
   }
 
+  async handleOrcaAgentStatusChanged(event: OrcaAgentStatusChangedEvent): Promise<void> {
+    const state = event.mainAgent?.state ?? event.state
+    if (state !== 'blocked' && state !== 'waiting' && state !== 'done') {
+      return
+    }
+
+    const targetIds = new Set<string>(
+      [event.sessionId, event.terminalId, event.paneKey].filter(
+        (v): v is string => typeof v === 'string' && v.trim().length > 0
+      )
+    )
+    if (targetIds.size === 0) return
+
+    const matchedSessions = this.sessions
+      .listAll()
+      .filter((rec) => rec.orcaSessionId && targetIds.has(rec.orcaSessionId))
+
+    for (const rec of matchedSessions) {
+      const bot = this.botStore.getConfig(rec.botId)
+      if (!bot || !bot.enabled || bot.proactiveAlerts === false) continue
+
+      const chatKey = `${bot.id}::${rec.sessionKey}`
+      if (this.runningChats.has(chatKey)) continue
+
+      const client = this.botManager?.getClient(bot.id)
+      if (!client) continue
+
+      try {
+        const sessionLabel = (rec.orcaSessionId ?? event.sessionId ?? event.paneKey).slice(0, 8)
+        const titlePrefix = event.title?.trim() ? `**${event.title.trim()}** ` : ''
+        const summary =
+          state === 'done'
+            ? `${titlePrefix}（会话 \`${sessionLabel}\`）已完成执行，可直接发消息继续。`
+            : `${titlePrefix}（会话 \`${sessionLabel}\`）当前处于 **${state}** 状态，等待你在 Orca 中介入或确认。`
+        await sendCardReply(client, {
+          chatId: rec.chatId,
+          cardJson: buildProactiveAlertCard({
+            botName: bot.name,
+            status: state,
+            sessionId: rec.orcaSessionId ?? event.sessionId ?? event.paneKey,
+            summary
+          })
+        })
+      } catch (err) {
+        this.logs.warn(
+          'pipeline',
+          `Proactive Orca alert send failed for session ${rec.sessionKey}: ${String(err)}`,
+          bot.id
+        )
+      }
+    }
+  }
+
   async handleCardAction(
     bot: BotConfig,
     client: Lark.Client,
     payload: CardActionPayload
   ): Promise<CardActionResponse> {
+    if (payload.action === 'fab_stop_task') {
+      const stopped = this.cancelChatActivity(bot.id, payload.sessionKey)
+      return {
+        toast: {
+          type: stopped ? 'info' : 'warning',
+          content: stopped ? '🛑 已发送停止指令' : '当前没有运行中的任务'
+        }
+      }
+    }
+
+    if (payload.action === 'fab_switch_workspace') {
+      const wsInfo = await readWorkspaceDefaults(this.orca)
+      const botEnv = bot.environment?.trim() || 'local'
+      const target = wsInfo.workspaces.find(
+        (w) => (w.environment || 'local') === botEnv && w.id === payload.workspaceId
+      )
+      if (!target) {
+        return { toast: { type: 'warning', content: '目标工作区当前不可用' } }
+      }
+      await this.botStore.update({
+        id: bot.id,
+        workspaceId: target.id,
+        cwd: target.path
+      })
+      await this.sessions.clearAllOrcaBindingsForBot(bot.id)
+      try {
+        this.orca.panels.post('bridge.sessionsUpdated', {
+          botId: bot.id,
+          sessions: jsonClean(this.sessions.listByBot(bot.id))
+        })
+      } catch {
+        // Ignore if no panel open
+      }
+      this.logs.info(
+        'pipeline',
+        `Switched workspace via Feishu card to "${target.name}" (${target.id})`,
+        bot.id
+      )
+      return {
+        toast: {
+          type: 'success',
+          content: `已切换工作区：${target.name}`
+        }
+      }
+    }
+
     if (payload.action === 'followup') {
       if (!payload.chatId || !payload.prompt.trim()) {
         return { toast: { type: 'warning', content: '无效追问内容' } }
@@ -1059,7 +1194,8 @@ export class MessagePipeline {
           initialBody: '正在连接 Orca 会话…',
           footer: `${adapter.displayName} · ${params.bot.safetyMode}`,
           voiceTranscript: params.voiceTranscript,
-          mergedCount: params.mergedCount
+          mergedCount: params.mergedCount,
+          sessionKey: params.sessionKey
         })
       }
 
@@ -1227,6 +1363,17 @@ export class MessagePipeline {
 
       rawReplyText =
         mediaOut.cleanedText || (mediaOut.uploadedImages.length > 0 ? '🖼️ 已生成并附上图片结果：' : rawReplyText)
+
+      if (result.ok && params.bot.autoArtifactOnLongReply !== false && rawReplyText.length > 3500) {
+        const artifact = await shareOrcaArtifact({
+          title: `${params.bot.name} · Reply`,
+          markdown: rawReplyText
+        })
+        if (artifact?.url) {
+          const summary = rawReplyText.slice(0, 1500).trimEnd()
+          rawReplyText = `${summary}\n\n…\n\n📄 **[查看完整报告 (Orca Artifact)](${artifact.url})**`
+        }
+      }
 
       // Only AI-generated, topic-specific quick replies are shown. No generic
       // fallback: if the model emitted no <followups> tag, no bubbles appear.

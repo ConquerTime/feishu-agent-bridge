@@ -614,6 +614,13 @@ var zh = {
   timeoutSecHint: "\u9ED8\u8BA4 600 \u79D2\uFF0810 \u5206\u949F\uFF09\uFF0C\u53EF\u8C03 10\u20133600 \u79D2\uFF1B\u7F16\u7801\u7C7B\u957F\u4EFB\u52A1\u5EFA\u8BAE 600\u20131200 \u79D2\u3002",
   maxConcurrency: "\u6700\u5927\u5E76\u53D1\u4EFB\u52A1\u6570",
   maxHistoryTurns: "\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u4FDD\u7559\u8F6E\u6570",
+  advancedSection: "\u9AD8\u7EA7 / \u5F00\u53D1\u8005\u529F\u80FD",
+  proactiveAlerts: "Orca \u72B6\u6001\u4E3B\u52A8\u63A8\u9001\uFF08\u5B8C\u6210 / \u963B\u585E\u7B49\u5F85\u63D0\u9192\uFF09",
+  proactiveAlertsHint: "\u5F53\u7ED1\u5B9A\u4F1A\u8BDD\u4E2D\u7684 Orca Agent \u5B8C\u6210\u4EFB\u52A1\u6216\u963B\u585E\u7B49\u5F85\u8F93\u5165\u65F6\uFF0C\u4E3B\u52A8\u5728\u98DE\u4E66\u63A8\u9001\u63D0\u9192\u5361\u7247\u3002",
+  autoFetchThreadContext: "\u7FA4\u804A / \u8BDD\u9898 @ \u65F6\u81EA\u52A8\u62C9\u53D6\u6700\u8FD1\u4E0A\u4E0B\u6587",
+  autoFetchThreadContextHint: "\u5728\u7FA4\u804A\u6216\u8BDD\u9898\u4E2D\u88AB @ \u65F6\uFF0C\u81EA\u52A8\u9644\u5E26\u6700\u8FD1\u6570\u6761\u804A\u5929\u8BB0\u5F55\u4F5C\u4E3A\u4E0A\u4E0B\u6587\uFF08\u9700\u98DE\u4E66\u6D88\u606F\u5217\u8868\u6743\u9650\uFF09\u3002",
+  autoArtifactOnLongReply: "\u957F\u56DE\u590D\u81EA\u52A8\u751F\u6210 Orca Artifact \u94FE\u63A5",
+  autoArtifactOnLongReplyHint: "\u5F53\u56DE\u590D\u5185\u5BB9\u8FC7\u957F\u65F6\uFF0C\u81EA\u52A8\u53D1\u5E03\u4E3A Orca Artifact \u5E76\u5728\u98DE\u4E66\u4E2D\u9644\u5E26\u5B8C\u6574\u62A5\u544A\u94FE\u63A5\u3002",
   sessionsEmpty: "\u6682\u65E0\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u8BB0\u5F55\u3002\u652F\u6301\u6587\u5B57\u3001\u62CD\u56FE\u622A\u56FE\u3001\u8BED\u97F3\u4E0E\u5408\u5E76\u8F6C\u53D1\uFF0C\u81EA\u52A8\u6309\u300C\u79C1\u804A / \u7FA4\u804A / \u7FA4\u804A\u8BDD\u9898\u300D\u9694\u79BB\uFF08\u98DE\u4E66\u6307\u4EE4\uFF1A/new \xB7 /stop \xB7 /start\uFF09\u3002",
   sessionsEmptyFiltered: "\u5F53\u524D\u5206\u7C7B\u4E0B\u6682\u65E0\u4F1A\u8BDD\u8BB0\u5F55\u3002",
   sessionsAll: "\u5168\u90E8",
@@ -805,6 +812,13 @@ var en = {
   timeoutSecHint: "Default 600s (10 min), adjustable 10\u20133600s; coding tasks often need 600\u20131200s.",
   maxConcurrency: "Max Concurrent Tasks",
   maxHistoryTurns: "Session History Turns",
+  advancedSection: "Advanced / Developer Features",
+  proactiveAlerts: "Proactive Orca status alerts (done / blocked reminders)",
+  proactiveAlertsHint: "Send a Feishu reminder card when a bound Orca agent finishes or blocks waiting for input.",
+  autoFetchThreadContext: "Auto-fetch recent context on group / topic @mention",
+  autoFetchThreadContextHint: "Include the latest messages as context when @mentioned in a group or topic (requires Feishu message list permission).",
+  autoArtifactOnLongReply: "Auto-publish Orca Artifact link for long replies",
+  autoArtifactOnLongReplyHint: "Publish lengthy replies as an Orca Artifact and include a link to the full report in Feishu.",
   sessionsEmpty: "No session history yet. Supports text, photos, voice & merged forwards isolated per Direct, Group, and Topic (/new \xB7 /stop \xB7 /start).",
   sessionsEmptyFiltered: "No sessions in this category.",
   sessionsAll: "All",
@@ -1777,6 +1791,9 @@ function App() {
   const [draftTimeoutSec, setDraftTimeoutSec] = d2(DEFAULT_TASK_TIMEOUT_SEC);
   const [draftMaxConcurrency, setDraftMaxConcurrency] = d2(2);
   const [draftMaxHistoryTurns, setDraftMaxHistoryTurns] = d2(10);
+  const [draftProactiveAlerts, setDraftProactiveAlerts] = d2(true);
+  const [draftAutoFetchThreadContext, setDraftAutoFetchThreadContext] = d2(true);
+  const [draftAutoArtifactOnLongReply, setDraftAutoArtifactOnLongReply] = d2(true);
   const [saving, setSaving] = d2(false);
   const [refreshingAgents, setRefreshingAgents] = d2(false);
   const [testingBot, setTestingBot] = d2(false);
@@ -1825,13 +1842,16 @@ function App() {
     setDraftTimeoutSec(c3.timeoutSec);
     setDraftMaxConcurrency(c3.maxConcurrency);
     setDraftMaxHistoryTurns(c3.maxHistoryTurns);
+    setDraftProactiveAlerts(c3.proactiveAlerts ?? true);
+    setDraftAutoFetchThreadContext(c3.autoFetchThreadContext ?? true);
+    setDraftAutoArtifactOnLongReply(c3.autoArtifactOnLongReply ?? true);
     setBotTestResult(null);
     setSaveError("");
   }, [selectedBot?.config.id, selectedBot?.config.updatedAt]);
   const isDirty = T2(() => {
     if (!selectedBot) return false;
     const c3 = selectedBot.config;
-    return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftEnvironment !== (c3.environment || "local") || draftWorkspaceId !== (c3.workspaceId ?? "") || draftCwd !== c3.cwd || draftContextDir !== (c3.contextDir ?? "") || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyFormat !== (c3.replyFormat ?? "card") || draftReactionEnabled !== (c3.reactionEnabled ?? true) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns;
+    return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftEnvironment !== (c3.environment || "local") || draftWorkspaceId !== (c3.workspaceId ?? "") || draftCwd !== c3.cwd || draftContextDir !== (c3.contextDir ?? "") || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyFormat !== (c3.replyFormat ?? "card") || draftReactionEnabled !== (c3.reactionEnabled ?? true) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns || draftProactiveAlerts !== (c3.proactiveAlerts ?? true) || draftAutoFetchThreadContext !== (c3.autoFetchThreadContext ?? true) || draftAutoArtifactOnLongReply !== (c3.autoArtifactOnLongReply ?? true);
   }, [
     selectedBot,
     draftName,
@@ -1862,7 +1882,10 @@ function App() {
     draftSafetyMode,
     draftTimeoutSec,
     draftMaxConcurrency,
-    draftMaxHistoryTurns
+    draftMaxHistoryTurns,
+    draftProactiveAlerts,
+    draftAutoFetchThreadContext,
+    draftAutoArtifactOnLongReply
   ]);
   h2(() => {
     let mounted = true;
@@ -2015,7 +2038,10 @@ function App() {
           Math.max(MIN_TASK_TIMEOUT_SEC, Number(draftTimeoutSec) || DEFAULT_TASK_TIMEOUT_SEC)
         ),
         maxConcurrency: Math.min(10, Math.max(1, Number(draftMaxConcurrency) || 2)),
-        maxHistoryTurns: Math.min(50, Math.max(1, Number(draftMaxHistoryTurns) || 10))
+        maxHistoryTurns: Math.min(50, Math.max(1, Number(draftMaxHistoryTurns) || 10)),
+        proactiveAlerts: draftProactiveAlerts,
+        autoFetchThreadContext: draftAutoFetchThreadContext,
+        autoArtifactOnLongReply: draftAutoArtifactOnLongReply
       };
       await requestWorker("bots.update", payload);
       setDraftAppSecret("");
@@ -2917,6 +2943,41 @@ function App() {
                   )
                 ] })
               ] })
+            ] }),
+            /* @__PURE__ */ u3("details", { class: "fab-details", children: [
+              /* @__PURE__ */ u3("summary", { class: "fab-details-summary", children: [
+                /* @__PURE__ */ u3("span", { class: "fab-details-chevron", "aria-hidden": "true" }),
+                /* @__PURE__ */ u3("span", { class: "fab-card-title", children: t3.advancedSection })
+              ] }),
+              /* @__PURE__ */ u3("div", { class: "fab-details-body", children: /* @__PURE__ */ u3("div", { class: "fab-setting-list", children: [
+                /* @__PURE__ */ u3(
+                  CheckboxRow,
+                  {
+                    checked: draftProactiveAlerts,
+                    onChange: setDraftProactiveAlerts,
+                    label: t3.proactiveAlerts,
+                    hint: t3.proactiveAlertsHint
+                  }
+                ),
+                /* @__PURE__ */ u3(
+                  CheckboxRow,
+                  {
+                    checked: draftAutoFetchThreadContext,
+                    onChange: setDraftAutoFetchThreadContext,
+                    label: t3.autoFetchThreadContext,
+                    hint: t3.autoFetchThreadContextHint
+                  }
+                ),
+                /* @__PURE__ */ u3(
+                  CheckboxRow,
+                  {
+                    checked: draftAutoArtifactOnLongReply,
+                    onChange: setDraftAutoArtifactOnLongReply,
+                    label: t3.autoArtifactOnLongReply,
+                    hint: t3.autoArtifactOnLongReplyHint
+                  }
+                )
+              ] }) })
             ] })
           ] }),
           activeTab === "sessions" && /* @__PURE__ */ u3("div", { class: "fab-card", children: [
