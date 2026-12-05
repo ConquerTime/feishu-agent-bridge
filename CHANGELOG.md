@@ -2,7 +2,17 @@
 
 All notable changes to **Feishu Agent Bridge** will be documented in this file.
 
-## [0.3.2] - 2026-12-04
+## [0.3.3] - 2026-12-05
+
+### Fixed
+- Windows: the Orca CLI was never found (`orca.exe`/`orca.cmd` without a bare `orca` file), so the agent list was always empty (#3). Command lookup now uses `which` (honours `PATHEXT`), accepts an absolute `ORCA_CLI_COMMAND`, and also searches `%LOCALAPPDATA%\\Programs\\orca\\resources\\bin`.
+- Windows: child processes are spawned through `cross-spawn`, so `.cmd`/`.bat` launchers and argument quoting work.
+- Windows: workspace path matching is separator- and case-insensitive; `file://` and `C:\\...` image paths in agent replies are now uploaded to Feishu.
+
+### Added
+- Windows: follow-up relay to an existing Orca Chat now works via a PowerShell sender (previously POSIX only).
+
+ - 2026-12-04
 
 ### Added
 - Proactive Orca status alerts: subscribes to `agent.status.changed` (`agent:read` capability) and pushes interactive alert cards to Feishu when a bound Orca agent becomes `blocked`, `waiting`, or `done`.

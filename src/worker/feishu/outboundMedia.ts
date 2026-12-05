@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type * as Lark from '@larksuiteoapi/node-sdk'
 import type { LogStore } from '../store/logStore'
 
@@ -28,7 +29,7 @@ function normalizeCandidatePath(raw: string, cwd?: string): string | null {
   }
   if (target.startsWith('file://')) {
     try {
-      target = decodeURIComponent(new URL(target).pathname)
+      target = fileURLToPath(target)
     } catch {
       target = target.slice('file://'.length)
     }
@@ -77,8 +78,9 @@ export async function extractAndUploadAgentMedia(params: {
     }
   }
 
-  // 2. Explicit or backticked absolute image paths in reply text (e.g. `/tmp/shot.png`, `/Users/.../ui.webp`)
-  const absImgRegex = /(?:`|file:\/\/)?(\/(?:Users|var|tmp|private|opt|home)\/[^\s`'")<>]+\.(?:png|jpg|jpeg|webp|gif|bmp))/gi
+  // 2. Explicit or backticked absolute image paths in reply text (e.g. `/tmp/shot.png`, `C:\\Users\\...\\ui.webp`)
+  const absImgRegex =
+    /(?:`|file:\/\/)?(\/(?:Users|var|tmp|private|opt|home)\/[^\s`'")<>]+\.(?:png|jpg|jpeg|webp|gif|bmp)|[A-Za-z]:[\\/][^\s`'")<>]+\.(?:png|jpg|jpeg|webp|gif|bmp))/gi
   while ((match = absImgRegex.exec(replyText)) !== null) {
     const rawTarget = match[1] || ''
     const resolved = normalizeCandidatePath(rawTarget, cwd)

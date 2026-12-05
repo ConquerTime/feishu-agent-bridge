@@ -73,6 +73,12 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+/** Normalizes a workspace path for comparison: unified separators, no trailing slash, case-insensitive on Windows. */
+function normalizeWorkspacePath(raw: string): string {
+  const unified = raw.replace(/\\/g, '/').replace(/\/+$/, '')
+  return process.platform === 'win32' ? unified.toLowerCase() : unified
+}
+
 export async function resolveOrcaBinary(): Promise<string | null> {
   const fromEnv = process.env.ORCA_CLI_COMMAND?.trim()
   if (fromEnv) {
@@ -411,7 +417,7 @@ export async function resolveOrcaWorktreeSelector(
   }
 
   const cleanWsId = workspaceId?.trim()
-  const cleanCwd = cwd?.trim().replace(/\/+$/, '')
+  const cleanCwd = cwd?.trim() ? normalizeWorkspacePath(cwd.trim()) : undefined
 
   // 1. Exact workspaceId match. This is the only reliable identity when several
   //    workspaces share the same directory.
@@ -453,7 +459,7 @@ export async function resolveOrcaWorktreeSelector(
   }
 
   // 3. Legacy fallback by path (prefer active workspace on that path if multiple share it).
-  const exactMatches = rows.filter((r) => r.path?.replace(/\/+$/, '') === cleanCwd)
+  const exactMatches = rows.filter((r) => r.path && normalizeWorkspacePath(r.path) === cleanCwd)
   const exact = exactMatches.find((r) => r.isActive) ?? exactMatches[0]
   if (exact) {
     const resolved = toResolvedWorkspace(exact, createdAgentMap)
@@ -461,7 +467,7 @@ export async function resolveOrcaWorktreeSelector(
   }
 
   const enclosing = rows
-    .filter((r) => r.path && cleanCwd.startsWith(`${r.path.replace(/\/+$/, '')}/`))
+    .filter((r) => r.path && cleanCwd.startsWith(`${normalizeWorkspacePath(r.path)}/`))
     .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))[0]
   if (enclosing) {
     return toResolvedWorkspace(enclosing, createdAgentMap)

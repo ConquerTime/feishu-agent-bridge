@@ -21,7 +21,7 @@ await esbuild.build({
   target: 'node22',
   sourcemap: 'inline',
   logLevel: 'silent',
-  external: ['@larksuiteoapi/node-sdk']
+  external: ['@larksuiteoapi/node-sdk', 'cross-spawn', 'which']
 })
 
 const result = spawnSync(process.execPath, ['--test', outfile], {
