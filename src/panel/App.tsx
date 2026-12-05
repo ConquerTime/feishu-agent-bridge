@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../shared/protocol'
 import {
   DEFAULT_TASK_TIMEOUT_SEC,
   MAX_TASK_TIMEOUT_SEC,
   MIN_TASK_TIMEOUT_SEC,
+  type BotConfig,
   type BotConnectionState,
   type BotCreateInput,
   type BotUpdateInput,
@@ -22,8 +23,10 @@ import { detectInitialLocale, getDictionary, type Locale } from './i18n'
 import { SessionTarget } from './components/SessionTarget'
 import { AddBotWizard } from './components/AddBotWizard'
 import { CheckboxRow } from './components/CheckboxRow'
-import { BotStrokeIcon } from './components/Icons'
+import { BotStrokeIcon, CheckStrokeIcon, PlusStrokeIcon, RefreshStrokeIcon } from './components/Icons'
+import { BotListScroll } from './components/BotListScroll'
 import { ScrollRow } from './components/ScrollRow'
+import { WorkspaceSelect } from './components/WorkspaceSelect'
 import { requestWorker } from './rpc'
 
 type DetailTab = 'overview' | 'rules' | 'agent' | 'sessions' | 'logs'
@@ -65,10 +68,10 @@ function chatTypeLabel(chatType: FeishuChatType, t: ReturnType<typeof getDiction
   }
 }
 
-function chatTypeBadgeClass(chatType: FeishuChatType): string {
-  if (chatType === 'topic') return 'fab-badge fab-badge-topic'
-  if (chatType === 'group') return 'fab-badge fab-badge-group'
-  return 'fab-badge'
+// Exclude runtime-managed metadata: enabling/reconnecting a bot does not edit its form.
+function editableConfigKey(config: BotConfig): string {
+  const { enabled: _enabled, updatedAt: _updatedAt, avatarDataUri: _avatar, botOpenId: _openId, ...settings } = config
+  return JSON.stringify(settings)
 }
 
 function sessionPrimaryTitle(sess: SessionRecord): string {
@@ -91,6 +94,7 @@ export function App() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
+  const [pendingBotId, setPendingBotId] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<DetailTab>('overview')
   const [showWizard, setShowWizard] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -141,7 +145,9 @@ export function App() {
   const [testingBot, setTestingBot] = useState(false)
   const [botTestResult, setBotTestResult] = useState<TestConnectionResult | null>(null)
   const [saveError, setSaveError] = useState('')
+  const [draftBase, setDraftBase] = useState<BotConfig | null>(null)
 
+  const discardDialogRef = useRef<HTMLDialogElement>(null)
   const logBoxRef = useRef<HTMLDivElement | null>(null)
 
   const showToast = (msg: string) => {
@@ -156,9 +162,8 @@ export function App() {
     return snapshot.bots.find((b) => b.config.id === selectedBotId) ?? snapshot.bots[0] ?? null
   }, [snapshot, selectedBotId])
 
-  useEffect(() => {
-    if (!selectedBot) return
-    const c = selectedBot.config
+  function loadDraft(c: BotConfig) {
+    setDraftBase(c)
     setDraftName(c.name)
     setDraftDesc(c.description)
     setDraftDomain(c.domain)
@@ -193,11 +198,11 @@ export function App() {
     setDraftAutoArtifactOnLongReply(c.autoArtifactOnLongReply ?? true)
     setBotTestResult(null)
     setSaveError('')
-  }, [selectedBot?.config.id, selectedBot?.config.updatedAt])
+  }
 
   const isDirty = useMemo(() => {
-    if (!selectedBot) return false
-    const c = selectedBot.config
+    if (!draftBase) return false
+    const c = draftBase
     return (
       draftName !== c.name ||
       draftDesc !== c.description ||
@@ -233,7 +238,7 @@ export function App() {
       draftAutoArtifactOnLongReply !== (c.autoArtifactOnLongReply ?? true)
     )
   }, [
-    selectedBot,
+    draftBase,
     draftName,
     draftDesc,
     draftDomain,
@@ -267,6 +272,25 @@ export function App() {
     draftAutoFetchThreadContext,
     draftAutoArtifactOnLongReply
   ])
+
+  const selectedConfig = selectedBot?.config
+  const configChanged = !!draftBase && !!selectedConfig &&
+    editableConfigKey(draftBase) !== editableConfigKey(selectedConfig)
+
+  useLayoutEffect(() => {
+    if (!selectedConfig) {
+      setDraftBase(null)
+    } else if (draftBase?.id !== selectedConfig.id || (!isDirty && !saving && configChanged)) {
+      loadDraft(selectedConfig)
+    }
+  }, [selectedConfig, draftBase, isDirty, saving, configChanged])
+
+  useLayoutEffect(() => {
+    const dialog = discardDialogRef.current
+    if (!pendingBotId || !dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [pendingBotId])
 
   useEffect(() => {
     let mounted = true
@@ -360,20 +384,21 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (pendingBotId) return
       if (e.key === 'Escape') {
         setShowWizard(false)
         setConfirmDeleteId(null)
         setConfirmClearSessions(null)
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
-        if (selectedBot && isDirty && !saving) {
+        if (selectedBot && isDirty && !saving && !showWizard && !confirmDeleteId && !confirmClearSessions) {
           void handleSaveBotRef.current()
         }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedBot, isDirty, saving])
+  }, [selectedBot, isDirty, saving, pendingBotId, showWizard, confirmDeleteId, confirmClearSessions])
 
   useEffect(() => {
     if (activeTab === 'logs' && logBoxRef.current) {
@@ -381,14 +406,33 @@ export function App() {
     }
   }, [activeTab, snapshot?.logs.length])
 
+  const handleSelectBot = (id: string) => {
+    if (saving || id === selectedBot?.config.id) return
+    if (isDirty) {
+      setPendingBotId(id)
+    } else {
+      setSelectedBotId(id)
+    }
+  }
+
+  const closeDiscardDialog = () => {
+    discardDialogRef.current?.close()
+    setPendingBotId(null)
+  }
+
   const handleCreateBot = async (input: BotCreateInput) => {
     const { bot } = await requestWorker('bots.create', input)
-    setSelectedBotId(bot.config.id)
+    // Keep the current editor open if it contains a draft.
+    if (!isDirty) setSelectedBotId(bot.config.id)
     showToast(t.savedToast)
   }
 
   const handleSaveBot = async () => {
-    if (!selectedBot) return
+    if (!selectedBot || !isDirty || saving) return
+    if (configChanged) {
+      setSaveError(t.configChanged)
+      return
+    }
     if (!draftName.trim() || !draftAppId.trim()) {
       setSaveError(t.errRequired)
       return
@@ -436,10 +480,14 @@ export function App() {
         autoFetchThreadContext: draftAutoFetchThreadContext,
         autoArtifactOnLongReply: draftAutoArtifactOnLongReply
       }
-      await requestWorker('bots.update', payload)
-      setDraftAppSecret('')
-      setDraftVerificationToken('')
-      setDraftEncryptKey('')
+      const { bot } = await requestWorker('bots.update', payload)
+      setSnapshot((prev) => prev && ({
+        ...prev,
+        bots: prev.bots.map((item) =>
+          item.config.id === bot.config.id && item.config.updatedAt < bot.config.updatedAt ? bot : item
+        )
+      }))
+      loadDraft(bot.config)
       showToast(t.savedToast)
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err))
@@ -449,13 +497,25 @@ export function App() {
   }
   handleSaveBotRef.current = handleSaveBot
 
-  const handleToggleBot = async (bot: BotView, e?: Event) => {
-    e?.stopPropagation()
+  const handleDiscard = () => {
+    if (selectedConfig) loadDraft(selectedConfig)
+  }
+
+  const handleToggleBot = async (bot: BotView) => {
     try {
       await requestWorker('bots.toggle', {
         id: bot.config.id,
         enabled: !bot.config.enabled
       })
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const handleReconnectBot = async () => {
+    if (!selectedBot) return
+    try {
+      await requestWorker('bots.reconnect', { id: selectedBot.config.id })
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -594,37 +654,53 @@ export function App() {
     }
   }
 
+  if (loading) {
+    return (
+      <div class="fab-shell fab-loading-screen">
+        <div class="fab-load-track" role="progressbar" aria-label={t.loadingPanel} />
+      </div>
+    )
+  }
+
+  const saveKey =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘S' : 'Ctrl+S'
+  const hasBots = !!snapshot && snapshot.bots.length > 0 && !!selectedBot
+
+  const brand = (
+    <div class="fab-brand">
+      <span class="fab-brand-icon-wrap">
+        <img src="./icon.png" width="28" height="28" alt="" />
+      </span>
+      <div class="fab-brand-text">
+        <div class="fab-brand-title">{t.appTitle}</div>
+        <div class="fab-brand-sub">{t.appSubtitle}</div>
+      </div>
+    </div>
+  )
+
+  const langButton = (
+    <button
+      type="button"
+      class="fab-btn fab-btn-ghost fab-btn-sm"
+      onClick={() => setLocale((l) => (l === 'zh' ? 'en' : 'zh'))}
+      title="Switch Language"
+    >
+      {locale === 'zh' ? 'EN' : '中文'}
+    </button>
+  )
+
   return (
     <div class="fab-shell">
-      <header class="fab-topbar">
-        <div class="fab-brand">
-          <span class="fab-brand-icon-wrap">
-            <img src="./icon.png" width="24" height="24" alt="" />
-          </span>
-          <div class="fab-brand-title">{t.appTitle}</div>
-        </div>
-        <div class="fab-topbar-actions">
-          <button
-            type="button"
-            class="fab-btn fab-btn-sm"
-            onClick={() => setLocale((l) => (l === 'zh' ? 'en' : 'zh'))}
-            title="Switch Language"
-          >
-            {locale === 'zh' ? 'EN' : '中文'}
-          </button>
-          <button
-            type="button"
-            class="fab-btn fab-btn-primary fab-btn-sm"
-            onClick={() => setShowWizard(true)}
-          >
-            + {t.addBot}
-          </button>
-        </div>
-      </header>
+      {!hasBots && (
+        <header class="fab-topbar">
+          {brand}
+          {langButton}
+        </header>
+      )}
 
       {(snapshot?.capabilities.secretsProtection === 'unavailable' ||
         missingCapabilities.length > 0) && (
-        <div class="fab-alert fab-alert-danger" style="margin: 8px 16px 0;">
+        <div class="fab-alert fab-alert-danger fab-alert-banner">
           <strong>{t.capabilityWarningTitle}: </strong>
           {snapshot?.capabilities.secretsProtection === 'unavailable' && (
             <span>{t.secretsUnavailable} </span>
@@ -637,152 +713,131 @@ export function App() {
         </div>
       )}
 
-      {loading && (
-        <div style="padding: 20px; display: flex; flex-direction: column; gap: 12px;">
-          <div class="fab-skeleton" style="width: 40%; height: 22px;" />
-          <div class="fab-skeleton" style="width: 100%; height: 80px;" />
-          <div class="fab-skeleton" style="width: 85%; height: 80px;" />
-        </div>
-      )}
-
-      {!loading && loadError && (
-        <div style="padding: 20px;">
+      {loadError && (
+        <div class="fab-loading">
           <div class="fab-alert fab-alert-danger">{loadError}</div>
         </div>
       )}
 
-      {!loading && snapshot && snapshot.bots.length === 0 && (
+      {snapshot && snapshot.bots.length === 0 && (
         <div class="fab-empty">
           <div class="fab-empty-inner">
-            <div class="fab-empty-hero">
-              <h1>{t.noBotsTitle}</h1>
-              <p>{t.noBotsSubtitle}</p>
-            </div>
-            <div class="fab-steps-grid">
-              <div class="fab-step-card">
-                <h3>{t.step1Title}</h3>
-                <p>{t.step1Desc}</p>
-              </div>
-              <div class="fab-step-card">
-                <h3>{t.step2Title}</h3>
-                <p>{t.step2Desc}</p>
-              </div>
-              <div class="fab-step-card">
-                <h3>{t.step3Title}</h3>
-                <p>{t.step3Desc}</p>
-              </div>
-            </div>
-            <div style="display: flex; flex-direction: column; align-items: center; gap: 10px;">
-              <button
-                type="button"
-                class="fab-btn fab-btn-primary"
-                onClick={() => setShowWizard(true)}
-              >
-                + {t.startSetup}
-              </button>
-              <div class="fab-hint" style="text-align: center;">
-                {t.openMainTabHint}
-              </div>
-            </div>
+            <h1>{t.noBotsTitle}</h1>
+            <p>{t.noBotsSubtitle}</p>
+            <button
+              type="button"
+              class="fab-btn fab-btn-primary fab-btn-lg"
+              onClick={() => setShowWizard(true)}
+            >
+              <PlusStrokeIcon />
+              {t.startSetup}
+            </button>
           </div>
         </div>
       )}
 
-      {!loading && snapshot && snapshot.bots.length > 0 && selectedBot && (
+      {hasBots && snapshot && selectedBot && (
         <div class="fab-main">
           <aside class="fab-sidebar" aria-label="Bots">
-            {snapshot.bots.map((bot) => {
-              const isSelected = bot.config.id === selectedBot.config.id
-              return (
-                <div
-                  key={bot.config.id}
-                  class={`fab-bot-row ${isSelected ? 'is-selected' : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setSelectedBotId(bot.config.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setSelectedBotId(bot.config.id)
-                    }
-                  }}
-                >
-                  <div class="fab-avatar">
-                    {bot.config.avatarDataUri ? (
-                      <img src={bot.config.avatarDataUri} alt={bot.config.name} />
-                    ) : (
-                      <BotStrokeIcon size={17} />
-                    )}
+            <div class="fab-sidebar-brand">{brand}</div>
+            <BotListScroll label={t.botListLabel}>
+              {snapshot.bots.map((bot) => {
+                const isSelected = bot.config.id === selectedBot.config.id
+                return (
+                  <div key={bot.config.id} class={`fab-bot-row ${isSelected ? 'is-selected' : ''}`}>
+                    <button
+                      type="button"
+                      class="fab-bot-select"
+                      aria-current={isSelected ? 'true' : undefined}
+                      disabled={saving}
+                      onClick={() => handleSelectBot(bot.config.id)}
+                    >
+                      <span class="fab-avatar" aria-hidden="true">
+                        {bot.config.avatarDataUri ? (
+                          <img src={bot.config.avatarDataUri} alt="" />
+                        ) : (
+                          <BotStrokeIcon size={17} />
+                        )}
+                        <span class={`fab-connection-dot ${bot.runtime.state}`} />
+                      </span>
+                      <span class="fab-bot-meta">
+                        <span class="fab-bot-name">{bot.config.name}</span>
+                        <span class="fab-bot-status-line">{statusLabel(bot.runtime.state, t)}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      class="fab-switch"
+                      role="switch"
+                      aria-checked={bot.config.enabled}
+                      aria-label={`${t.botEnabled}: ${bot.config.name}`}
+                      disabled={saving}
+                      onClick={() => handleToggleBot(bot)}
+                    >
+                      <span class="fab-switch-thumb" />
+                    </button>
                   </div>
-                  <div class="fab-bot-meta">
-                    <div class="fab-bot-name">{bot.config.name}</div>
-                    <div class="fab-bot-status-line">
-                      <span class={`fab-dot ${bot.runtime.state}`} />
-                      <span>{statusLabel(bot.runtime.state, t)}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    class="fab-switch"
-                    role="switch"
-                    aria-checked={bot.config.enabled}
-                    aria-label={bot.config.name}
-                    onClick={(e) => handleToggleBot(bot, e)}
-                  >
-                    <span class="fab-switch-thumb" />
-                  </button>
-                </div>
-              )
-            })}
+                )
+              })}
+            </BotListScroll>
+            <div class="fab-sidebar-foot">
+              <button
+                type="button"
+                class="fab-btn fab-btn-block fab-add-bot"
+                aria-label={t.addBot}
+                title={t.addBot}
+                disabled={saving}
+                onClick={() => setShowWizard(true)}
+              >
+                <PlusStrokeIcon />
+                <span class="fab-add-bot-label">{t.addBot}</span>
+              </button>
+              {langButton}
+            </div>
           </aside>
 
-          <section class="fab-detail">
+          <section class={`fab-detail${isDirty ? ' has-savebar' : ''}`}>
             <div class="fab-detail-header">
               <div class="fab-detail-title-group">
-                <div class="fab-avatar" style="width: 36px; height: 36px;">
+                <div class="fab-avatar fab-avatar-lg" aria-hidden="true">
                   {selectedBot.config.avatarDataUri ? (
-                    <img src={selectedBot.config.avatarDataUri} alt={selectedBot.config.name} />
+                    <img src={selectedBot.config.avatarDataUri} alt="" />
                   ) : (
-                    <BotStrokeIcon size={18} />
+                    <BotStrokeIcon size={22} />
                   )}
+                  <span class={`fab-connection-dot ${selectedBot.runtime.state}`} />
                 </div>
                 <div class="fab-detail-title-text">
                   <h2 class="fab-detail-title">{selectedBot.config.name}</h2>
-                  <p class="fab-detail-desc">
-                    {selectedBot.config.description ||
-                      `${selectedBot.config.domain.toUpperCase()} · ${selectedBot.config.appId}`}
-                  </p>
+                  <div class="fab-detail-meta">
+                    <span class={`fab-connection-label ${selectedBot.runtime.state}`} role="status" title={
+                      selectedBot.runtime.state === 'connected' && selectedBot.runtime.connectedAt
+                        ? `${t.connectedSince} ${new Date(selectedBot.runtime.connectedAt).toLocaleString()}`
+                        : undefined
+                    }>
+                      {statusLabel(selectedBot.runtime.state, t)}
+                    </span>
+                    <span class="fab-detail-desc">
+                      {selectedBot.config.description ||
+                        `${selectedBot.config.domain.toUpperCase()} · ${selectedBot.config.appId}`}
+                    </span>
+                  </div>
                 </div>
               </div>
-              <ScrollRow align="end" className="fab-header-actions">
-                {isDirty && <span class="fab-badge fab-badge-primary">{t.unsavedChanges}</span>}
-                <span class="fab-badge">
-                  <span class={`fab-dot ${selectedBot.runtime.state}`} />
-                  {statusLabel(selectedBot.runtime.state, t)}
-                </span>
-                <button
-                  type="button"
-                  class="fab-btn fab-btn-sm"
-                  onClick={() => requestWorker('bots.reconnect', { id: selectedBot.config.id })}
-                >
-                  {t.reconnect}
-                </button>
-                <button
-                  type="button"
-                  class="fab-btn fab-btn-primary fab-btn-sm"
-                  disabled={saving || !isDirty}
-                  onClick={handleSaveBot}
-                >
-                  {saving ? t.saving : t.save}
-                </button>
-              </ScrollRow>
+              <button
+                type="button"
+                class="fab-btn fab-btn-sm fab-reconnect"
+                aria-label={t.reconnect}
+                title={t.reconnect}
+                disabled={saving}
+                onClick={handleReconnectBot}
+              >
+                <RefreshStrokeIcon />
+                <span class="fab-reconnect-label">{t.reconnect}</span>
+              </button>
             </div>
 
-            {saveError && (
-              <div class="fab-alert fab-alert-danger" style="margin: 8px 20px 0;">
-                {saveError}
-              </div>
-            )}
+            {saveError && <div class="fab-alert fab-alert-danger fab-alert-inline" role="alert">{saveError}</div>}
 
             <nav class="fab-tabs" role="tablist">
               {(
@@ -807,11 +862,11 @@ export function App() {
               ))}
             </nav>
 
-            <div class="fab-tab-body">
+            <div class="fab-tab-body" inert={saving} aria-busy={saving}>
               {activeTab === 'overview' && (
                 <>
                   {selectedBot.runtime.lastError && (
-                    <div class="fab-alert fab-alert-danger">
+                    <div class={`fab-alert ${selectedBot.runtime.state === 'error' ? 'fab-alert-danger' : 'fab-alert-warn'}`}>
                       <strong>{statusLabel(selectedBot.runtime.state, t)}: </strong>
                       {selectedBot.runtime.lastError}
                     </div>
@@ -846,9 +901,65 @@ export function App() {
 
                   <div class="fab-card">
                     <div class="fab-card-header">
-                      <h3 class="fab-card-title">{t.credentialsSection}</h3>
+                      <h3 class="fab-card-title">{t.recentTasks}</h3>
+                      {botTasks.length > 0 && (
+                        <button
+                          type="button"
+                          class="fab-btn fab-btn-ghost fab-btn-sm"
+                          onClick={async () => {
+                            await requestWorker('history.clear', {
+                              botId: selectedBot.config.id
+                            })
+                            setSnapshot((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    recentTasks: prev.recentTasks.filter(
+                                      (x) => x.botId !== selectedBot.config.id
+                                    )
+                                  }
+                                : prev
+                            )
+                          }}
+                        >
+                          {t.clearTasks}
+                        </button>
+                      )}
                     </div>
+                    {botTasks.length === 0 ? (
+                      <div class="fab-empty-inline">{t.noTasksYet}</div>
+                    ) : (
+                      <div class="fab-task-list">
+                        {botTasks.map((task) => (
+                          <div key={task.id} class="fab-task-row">
+                            <span class={`fab-task-dot ${task.status}`} />
+                            <div class="fab-task-main">
+                              <div class="fab-task-title">{task.promptPreview}</div>
+                              <div
+                                class="fab-task-meta"
+                                title={task.errorSummary ? task.errorSummary : undefined}
+                              >
+                                {new Date(task.createdAt).toLocaleTimeString()} ·{' '}
+                                {chatTypeLabel(task.chatType, t)}
+                                {task.threadId ? ` (${task.threadId.slice(-6)})` : ''}
+                                {task.errorSummary ? ` · ${task.errorSummary}` : ''}
+                              </div>
+                            </div>
+                            <span class="fab-badge">
+                              {task.status} · {(task.durationMs / 1000).toFixed(1)}s
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
+                  <details class="fab-details">
+                    <summary class="fab-details-summary">
+                      <span class="fab-details-chevron" aria-hidden="true" />
+                      <span class="fab-card-title">{t.credentialsSection}</span>
+                    </summary>
+                    <div class="fab-details-body fab-stack">
                     <div class="fab-field-row">
                       <div class="fab-field">
                         <label class="fab-label">{t.botName}</label>
@@ -945,79 +1056,31 @@ export function App() {
                       </div>
                     )}
 
-                    <div class="fab-row-between">
-                      <button
-                        type="button"
-                        class="fab-btn fab-btn-sm"
-                        disabled={testingBot}
-                        onClick={handleTestSelectedBot}
-                      >
-                        {testingBot ? t.testing : t.testConnection}
-                      </button>
-                      <button
-                        type="button"
-                        class="fab-btn fab-btn-danger fab-btn-sm"
-                        onClick={() => setConfirmDeleteId(selectedBot.config.id)}
-                      >
-                        {t.deleteBot}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="fab-card">
-                    <div class="fab-card-header">
-                      <h3 class="fab-card-title">{t.recentTasks}</h3>
-                      {botTasks.length > 0 && (
+                      <div class="fab-row-between">
                         <button
                           type="button"
                           class="fab-btn fab-btn-sm"
-                          onClick={async () => {
-                            await requestWorker('history.clear', {
-                              botId: selectedBot.config.id
-                            })
-                            setSnapshot((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    recentTasks: prev.recentTasks.filter(
-                                      (x) => x.botId !== selectedBot.config.id
-                                    )
-                                  }
-                                : prev
-                            )
-                          }}
+                          disabled={testingBot}
+                          onClick={handleTestSelectedBot}
                         >
-                          {t.clearTasks}
+                          {testingBot ? t.testing : t.testConnection}
                         </button>
-                      )}
-                    </div>
-                    {botTasks.length === 0 ? (
-                      <div class="fab-hint">{t.noTasksYet}</div>
-                    ) : (
-                      <div>
-                        {botTasks.map((task) => (
-                          <div key={task.id} class="fab-task-row">
-                            <div class="fab-task-main">
-                              <div class="fab-task-title">{task.promptPreview}</div>
-                              <div
-                                class="fab-task-meta"
-                                title={task.errorSummary ? task.errorSummary : undefined}
-                              >
-                                {new Date(task.createdAt).toLocaleTimeString()} ·{' '}
-                                {chatTypeLabel(task.chatType, t)}
-                                {task.threadId ? ` (${task.threadId.slice(-6)})` : ''}
-                                {task.errorSummary ? ` · ${task.errorSummary}` : ''}
-                              </div>
-                            </div>
-                            <span
-                              class={`fab-badge ${task.status === 'error' ? 'fab-badge-danger' : task.status === 'success' ? 'fab-badge-primary' : ''}`}
-                            >
-                              {task.status} · {(task.durationMs / 1000).toFixed(1)}s
-                            </span>
-                          </div>
-                        ))}
                       </div>
-                    )}
+                    </div>
+                  </details>
+
+                  <div class="fab-danger-zone">
+                    <div class="fab-danger-text">
+                      <div class="fab-danger-title">{t.dangerZone}</div>
+                      <div class="fab-hint">{t.deleteConfirmDesc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      class="fab-btn fab-btn-danger fab-btn-sm"
+                      onClick={() => setConfirmDeleteId(selectedBot.config.id)}
+                    >
+                      {t.deleteBot}
+                    </button>
                   </div>
                 </>
               )}
@@ -1058,7 +1121,7 @@ export function App() {
 
               {activeTab === 'agent' && (
                 <>
-                  <div class="fab-alert fab-alert-danger">{t.safetyRiskBanner}</div>
+                  <div class="fab-alert fab-alert-warn">{t.safetyRiskBanner}</div>
 
                   <div class="fab-card">
                     <div class="fab-card-header">
@@ -1105,34 +1168,23 @@ export function App() {
                     </div>
 
                     <div class="fab-field">
-                      <label class="fab-label">{t.workspaceLabel}</label>
+                      <label class="fab-label" for="fab-bot-workspace">{t.workspaceLabel}</label>
                       {envWorkspaces.length === 0 ? (
                         <div class="fab-hint">{t.noWorkspacesDetected}</div>
                       ) : (
-                        <select
-                          class="fab-select"
+                        <WorkspaceSelect
+                          id="fab-bot-workspace"
+                          workspaces={envWorkspaces}
                           value={draftWorkspaceId}
-                          onChange={(e) => {
-                            const id = e.currentTarget.value
+                          t={t}
+                          onChange={(id) => {
                             setDraftWorkspaceId(id)
-                            // Binding a workspace means: use the harness it was
-                            // created with. The user can still pick an explicit
-                            // override afterwards.
+                            // A bound workspace inherits its own harness by default.
                             if (id) setDraftAgentId('')
                             const ws = envWorkspaces.find((w) => w.id === id)
                             setDraftCwd(ws?.path ?? '')
                           }}
-                        >
-                          <option value="">{t.followActiveWorkspace}</option>
-                          {envWorkspaces.map((ws) => (
-                            <option key={ws.id} value={ws.id}>
-                              {ws.project ? `${ws.project} / ` : ''}
-                              {ws.name}
-                              {ws.branch ? ` (${ws.branch})` : ''}
-                              {ws.isActive ? ` · ${t.workspaceActive}` : ''}
-                            </option>
-                          ))}
-                        </select>
+                        />
                       )}
                       {draftWorkspaceId && selectedWorkspace ? (
                         <div class="fab-hint" style="margin-top: 6px;">
@@ -1220,25 +1272,38 @@ export function App() {
                       </div>
                     )}
 
-                    <div class="fab-field">
-                      <label class="fab-label">{t.safetySection}</label>
-                      <select
-                        class="fab-select"
-                        value={draftSafetyMode}
-                        onChange={(e) => setDraftSafetyMode(e.currentTarget.value as SafetyMode)}
-                      >
-                        <option value="confirm">{t.safetyConfirm}</option>
-                        <option value="read-only">{t.safetyReadOnly}</option>
-                        <option value="full">{t.safetyFull}</option>
-                      </select>
-                      <span class="fab-hint">
-                        {draftSafetyMode === 'confirm'
-                          ? t.safetyConfirmDesc
-                          : draftSafetyMode === 'read-only'
-                            ? t.safetyReadOnlyDesc
-                            : t.safetyFullDesc}
-                      </span>
-                    </div>
+                    <fieldset class="fab-field fab-safety-field">
+                      <legend class="fab-label">{t.safetySection}</legend>
+                      <div class="fab-choice-grid fab-choice-grid-3">
+                        {(
+                          [
+                            ['confirm', t.safetyConfirm, t.safetyConfirmDesc],
+                            ['read-only', t.safetyReadOnly, t.safetyReadOnlyDesc],
+                            ['full', t.safetyFull, t.safetyFullDesc]
+                          ] as [SafetyMode, string, string][]
+                        ).map(([mode, label, desc]) => (
+                          <label key={mode} class="fab-safety-option">
+                            <input
+                              class="fab-sr-only"
+                              type="radio"
+                              name="fab-safety-mode"
+                              value={mode}
+                              checked={draftSafetyMode === mode}
+                              aria-labelledby={`fab-safety-title-${mode}`}
+                              aria-describedby={`fab-safety-desc-${mode}`}
+                              onChange={() => setDraftSafetyMode(mode)}
+                            />
+                            <span class={`fab-choice-card ${mode === 'full' ? 'is-risky' : ''}`}>
+                              <span class="fab-choice-heading">
+                                <span class="fab-choice-title" id={`fab-safety-title-${mode}`}>{label}</span>
+                                <span class="fab-choice-check" aria-hidden="true"><CheckStrokeIcon /></span>
+                              </span>
+                              <span class="fab-choice-desc" id={`fab-safety-desc-${mode}`}>{desc}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
                   </div>
 
                   <div class="fab-card">
@@ -1267,6 +1332,12 @@ export function App() {
                       />
                     </div>
 
+                    <details class="fab-details fab-details-flat">
+                      <summary class="fab-details-summary">
+                        <span class="fab-details-chevron" aria-hidden="true" />
+                        <span class="fab-label">{t.listsSection}</span>
+                      </summary>
+                      <div class="fab-details-body fab-stack">
                     <div class="fab-field-row">
                       <div class="fab-field">
                         <label class="fab-label">{t.allowUsers}</label>
@@ -1318,6 +1389,8 @@ export function App() {
                         onInput={(e) => setDraftAdminUsers(e.currentTarget.value)}
                       />
                     </div>
+                      </div>
+                    </details>
                   </div>
 
                   <div class="fab-card">
@@ -1479,7 +1552,7 @@ export function App() {
                         >
                           <div class="fab-row-between">
                             <div class="fab-scroll-row" style="min-width: 0;">
-                              <span class={chatTypeBadgeClass(sess.chatType)}>
+                              <span class="fab-badge">
                                 {chatTypeLabel(sess.chatType, t)}
                               </span>
                               <strong class="fab-session-id" title={sess.sessionKey}>
@@ -1492,17 +1565,17 @@ export function App() {
                                 <span class="fab-badge fab-badge-danger">{t.sessionPaused}</span>
                               )}
                               {sess.orcaSessionId && (
-                                <span class="fab-badge fab-badge-primary">
+                                <span class="fab-badge">
                                   Orca: {sess.orcaSessionId.slice(0, 8)}
                                 </span>
                               )}
                               {sess.agentIdOverride && (
-                                <span class="fab-badge fab-badge-primary">
+                                <span class="fab-badge">
                                   {t.sessionAgentOverride}: {sess.agentIdOverride}
                                 </span>
                               )}
                               {sess.modelOverride && (
-                                <span class="fab-badge fab-badge-primary">
+                                <span class="fab-badge">
                                   Model: {sess.modelOverride}
                                 </span>
                               )}
@@ -1591,7 +1664,7 @@ export function App() {
                       filteredLogs.map((entry) => (
                         <div
                           key={entry.id}
-                          class={`fab-log-line ${entry.level === 'error' ? 'fab-log-level-error' : ''}`}
+                          class={`fab-log-line fab-log-level-${entry.level}`}
                         >
                           <span class="fab-log-time">
                             {new Date(entry.timestamp).toLocaleTimeString()}
@@ -1606,6 +1679,35 @@ export function App() {
                 </div>
               )}
             </div>
+
+            {isDirty && (
+              <div class="fab-savebar">
+                <span class="fab-savebar-text" role="status">
+                  {saving ? t.saving : t.unsavedChanges}
+                </span>
+                <div class="fab-savebar-actions">
+                  <button
+                    type="button"
+                    class="fab-btn fab-btn-ghost fab-btn-sm"
+                    disabled={saving}
+                    onClick={handleDiscard}
+                  >
+                    {t.discard}
+                  </button>
+                  <button
+                    type="button"
+                    class="fab-btn fab-btn-primary fab-btn-sm"
+                    disabled={saving}
+                    aria-keyshortcuts={saveKey === '⌘S' ? 'Meta+S' : 'Control+S'}
+                    onClick={handleSaveBot}
+                  >
+                    <CheckStrokeIcon size={14} />
+                    {t.save}
+                    <kbd class="fab-kbd" aria-hidden="true">{saveKey}</kbd>
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         </div>
       )}
@@ -1623,6 +1725,39 @@ export function App() {
           onTest={(input) => requestWorker('bots.testConnection', input)}
           onCreate={handleCreateBot}
         />
+      )}
+
+      {pendingBotId && (
+        <dialog
+          ref={discardDialogRef}
+          class="fab-modal fab-discard-dialog"
+          aria-labelledby="fab-discard-title"
+          aria-describedby="fab-discard-desc"
+          onCancel={(e) => {
+            e.preventDefault()
+            closeDiscardDialog()
+          }}
+        >
+          <strong id="fab-discard-title">{t.switchBotTitle}</strong>
+          <div class="fab-hint" id="fab-discard-desc">{t.switchBotDesc}</div>
+          <div class="fab-row-end">
+            <button type="button" class="fab-btn" onClick={closeDiscardDialog}>
+              {t.cancel}
+            </button>
+            <button
+              type="button"
+              class="fab-btn fab-btn-danger"
+              onClick={() => {
+                if (snapshot?.bots.some((bot) => bot.config.id === pendingBotId)) {
+                  setSelectedBotId(pendingBotId)
+                }
+                closeDiscardDialog()
+              }}
+            >
+              {t.discardAndSwitch}
+            </button>
+          </div>
+        </dialog>
       )}
 
       {confirmDeleteId && (

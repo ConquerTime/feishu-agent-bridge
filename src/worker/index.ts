@@ -63,12 +63,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const all = botStore.listConfigs()
     let online = 0
     let errored = 0
+    let reconnecting = false
     for (const cfg of all) {
       const st = botManager.getRuntime(cfg.id).state
       if (st === 'connected') online += 1
       if (st === 'error') errored += 1
+      if (st === 'reconnecting') reconnecting = true
     }
-    const tone = errored > 0 ? 'warning' : online > 0 ? 'success' : 'neutral'
+    const tone = errored > 0 ? 'danger' : reconnecting ? 'warning' : online > 0 ? 'success' : 'neutral'
     const text =
       all.length === 0
         ? 'Feishu: idle'
@@ -181,6 +183,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const input = validateBotUpdateInput(raw)
     const before = botStore.getConfig(input.id)
     const updated = await botStore.update(input)
+    const credsChanged =
+      before &&
+      (before.appId !== updated.appId ||
+        before.domain !== updated.domain ||
+        Boolean(input.appSecret) ||
+        input.verificationToken !== undefined ||
+        input.encryptKey !== undefined)
+    if (updated.enabled && (credsChanged || !before?.enabled)) {
+      void botManager.startBot(updated.id)
+    } else if (!updated.enabled) {
+      botManager.stopBot(updated.id)
+    }
     if (
       before &&
       (before.environment !== updated.environment ||
@@ -203,18 +217,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         sessions: jsonClean(sessionStore.listByBot(updated.id))
       })
     }
-    const credsChanged =
-      before &&
-      (before.appId !== updated.appId ||
-        before.domain !== updated.domain ||
-        Boolean(input.appSecret) ||
-        input.verificationToken !== undefined ||
-        input.encryptKey !== undefined)
-    if (updated.enabled && credsChanged) {
-      void botManager.startBot(updated.id)
-    } else if (!updated.enabled) {
-      await botManager.stopBot(updated.id)
-    }
     logs.info('bots', `Updated bot "${updated.name}"`, updated.id)
     const bot = jsonClean(toBotView(updated.id))
     orca.panels.post('bridge.botUpdated', { bot })
@@ -225,7 +227,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('bots.delete', async (raw) => {
     const { id } = validateIdInput(raw)
     const existing = botStore.getConfig(id)
-    await botManager.stopBot(id)
+    botManager.stopBot(id)
     await sessionStore.clear(id)
     pipeline.clearHistory(id)
     await botStore.delete(id)
@@ -241,7 +243,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (enabled) {
       void botManager.startBot(id)
     } else {
-      await botManager.stopBot(id)
+      botManager.stopBot(id)
     }
     logs.info('bots', `Bot ${enabled ? 'enabled' : 'disabled'}`, id)
     const bot = jsonClean(toBotView(id))
@@ -416,7 +418,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       // Ignore
     }
     qrOnboarding.cancelAll()
-    await botManager.stopAll()
+    botManager.stopAll()
   }
 }
 

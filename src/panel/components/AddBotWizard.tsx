@@ -15,6 +15,7 @@ import type { Dictionary, Locale } from '../i18n'
 import { requestWorker } from '../rpc'
 import { CheckboxRow } from './CheckboxRow'
 import { BotStrokeIcon } from './Icons'
+import { WorkspaceSelect } from './WorkspaceSelect'
 
 interface AddBotWizardProps {
   t: Dictionary
@@ -527,21 +528,14 @@ export function AddBotWizard({
             </div>
 
             <div class="fab-field">
-              <label class="fab-label">{t.workspaceLabel}</label>
-              <select
-                class="fab-select"
+              <label class="fab-label" for="fab-wizard-workspace">{t.workspaceLabel}</label>
+              <WorkspaceSelect
+                id="fab-wizard-workspace"
+                workspaces={envWorkspaces}
                 value={workspaceId}
-                onChange={(e) => setWorkspaceId(e.currentTarget.value)}
-              >
-                <option value="">{t.followActiveWorkspace}</option>
-                {envWorkspaces.map((ws) => (
-                  <option key={ws.id} value={ws.id}>
-                    {ws.project ? `${ws.project} / ` : ''}
-                    {ws.name}
-                    {ws.branch ? ` (${ws.branch})` : ''}
-                  </option>
-                ))}
-              </select>
+                t={t}
+                onChange={setWorkspaceId}
+              />
               <span class="fab-hint">
                 {selectedWorkspace
                   ? `${t.workspacePath}: ${selectedWorkspace.path}`

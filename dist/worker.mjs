@@ -28846,15 +28846,15 @@ var require_lib3 = __commonJS({
       return ua;
     }
     __name(buildUserAgent, "buildUserAgent");
-    var defaultHttpInstance = axios__default["default"].create();
+    var defaultHttpInstance2 = axios__default["default"].create();
     var FALLBACK_UA = buildUserAgent();
-    defaultHttpInstance.interceptors.request.use((req) => {
+    defaultHttpInstance2.interceptors.request.use((req) => {
       if (req.headers && !req.headers["User-Agent"]) {
         req.headers["User-Agent"] = FALLBACK_UA;
       }
       return req;
     }, void 0, { synchronous: true });
-    defaultHttpInstance.interceptors.response.use((resp) => {
+    defaultHttpInstance2.interceptors.response.use((resp) => {
       if (resp.config["$return_headers"]) {
         return {
           data: resp.data,
@@ -122666,7 +122666,7 @@ var require_lib3 = __commonJS({
         this.domain = formatDomain(params.domain || exports.Domain.Feishu);
         this.logger.debug(`use domain url: ${this.domain}`);
         this.cache = params.cache || internalCache;
-        this.httpInstance = params.httpInstance || defaultHttpInstance;
+        this.httpInstance = params.httpInstance || defaultHttpInstance2;
         this.tokenManager = new TokenManager({
           appId: this.appId,
           appSecret: this.appSecret,
@@ -123984,7 +123984,7 @@ var require_lib3 = __commonJS({
         this.hasEverConnected = false;
         this.terminalError = false;
         this.currentReconnectAttempts = 0;
-        const { appId, appSecret, clientAssertionProvider, agent, domain = exports.Domain.Feishu, httpInstance = defaultHttpInstance, loggerLevel = exports.LoggerLevel.info, logger = defaultLogger, autoReconnect = true, source, extraUaTags, onReady, onError, onReconnecting, onReconnected, handshakeTimeoutMs, wsConfig: userWsConfig } = params;
+        const { appId, appSecret, clientAssertionProvider, agent, domain = exports.Domain.Feishu, httpInstance = defaultHttpInstance2, loggerLevel = exports.LoggerLevel.info, logger = defaultLogger, autoReconnect = true, source, extraUaTags, onReady, onError, onReconnecting, onReconnected, handshakeTimeoutMs, wsConfig: userWsConfig } = params;
         validateConnectionHost(params.connectionHost);
         this.connectionHost = params.connectionHost;
         this.connectionHeaders = snapshotConnectionHeaders(params.connectionHeaders);
@@ -124965,7 +124965,7 @@ var require_lib3 = __commonJS({
       var _a;
       return __awaiter(this, void 0, void 0, function* () {
         try {
-          const resp = yield defaultHttpInstance.post(`${baseUrl}${ENDPOINT}`, new URLSearchParams(params).toString(), {
+          const resp = yield defaultHttpInstance2.post(`${baseUrl}${ENDPOINT}`, new URLSearchParams(params).toString(), {
             headers: { "Content-Type": "application/x-www-form-urlencoded" }
           });
           return resp;
@@ -128508,7 +128508,7 @@ ${lines.join("\n")}
     exports.adaptKoa = adaptKoa;
     exports.adaptKoaRouter = adaptKoaRouter;
     exports.createLarkChannel = createLarkChannel;
-    exports.defaultHttpInstance = defaultHttpInstance;
+    exports.defaultHttpInstance = defaultHttpInstance2;
     exports.defaultLogger = defaultLogger;
     exports.generateChallenge = generateChallenge;
     exports.internalCache = internalCache;
@@ -135329,7 +135329,26 @@ async function testFeishuConnection(params) {
 __name(testFeishuConnection, "testFeishuConnection");
 
 // src/worker/feishu/botManager.ts
-var MAX_BACKOFF_MS = 6e4;
+function normalizeEndpointReply(reply) {
+  if (reply && typeof reply === "object" && "code" in reply && typeof reply.code === "number" && reply.code !== 0 && (!("data" in reply) || reply.data == null)) {
+    return { ...reply, data: {} };
+  }
+  return reply;
+}
+__name(normalizeEndpointReply, "normalizeEndpointReply");
+var wsHttpInstance = Object.create(Lark2.defaultHttpInstance);
+wsHttpInstance.request = async (opts) => {
+  try {
+    const reply = await Lark2.defaultHttpInstance.request(opts);
+    return normalizeEndpointReply(reply);
+  } catch (err) {
+    const response = err?.response;
+    if (response?.status === 401 || response?.status === 403) {
+      return { code: 514, msg: "App ID or App Secret was rejected by Feishu / Lark.", data: {} };
+    }
+    throw err;
+  }
+};
 var FeishuBotManager = class {
   static {
     __name(this, "FeishuBotManager");
@@ -135368,39 +135387,32 @@ var FeishuBotManager = class {
     this.handlers.onRuntimeChange(botId, { ...rt });
   }
   async startBot(botId) {
-    await this.stopBot(botId);
+    this.closeConnection(botId);
     const config = this.botStore.getConfig(botId);
-    if (!config || !config.enabled) {
-      this.emitRuntime(botId, { state: "stopped", reconnectAttempt: 0, activeTasks: 0 });
+    if (!config?.enabled) {
+      this.stopBot(botId);
       return;
     }
-    const secrets = await this.botStore.getSecrets(botId);
-    if (!secrets?.appSecret) {
-      const errMsg = "Missing App Secret in encrypted store";
-      this.logs.error("feishu", errMsg, botId);
-      this.emitRuntime(botId, {
-        state: "error",
-        lastError: errMsg,
-        reconnectAttempt: 0,
-        activeTasks: 0
-      });
-      await notifyUser(this.orca, `Feishu Bot "${config.name}"`, errMsg);
-      return;
-    }
-    await this.connectWithRetry(botId, 0);
-  }
-  async connectWithRetry(botId, attempt) {
-    const config = this.botStore.getConfig(botId);
-    if (!config || !config.enabled) return;
-    const secrets = await this.botStore.getSecrets(botId);
-    if (!secrets?.appSecret) return;
-    const prevRt = this.getRuntime(botId);
+    const managed = { stopped: false };
+    this.connections.set(botId, managed);
     this.emitRuntime(botId, {
-      ...prevRt,
-      state: attempt === 0 ? "connecting" : "reconnecting",
-      reconnectAttempt: attempt,
-      lastError: attempt === 0 ? void 0 : prevRt.lastError
+      state: "connecting",
+      reconnectAttempt: 0,
+      activeTasks: this.getRuntime(botId).activeTasks
     });
+    try {
+      if (!/^cli_[0-9a-fA-F]{16}$/.test(config.appId)) {
+        throw new Error("Invalid App ID format: expected cli_ followed by 16 hexadecimal characters.");
+      }
+      const secrets = await this.botStore.getSecrets(botId);
+      if (managed.stopped) return;
+      if (!secrets?.appSecret) throw new Error("Missing App Secret in encrypted store");
+      await this.connect(botId, config, managed, secrets);
+    } catch (err) {
+      this.connectionFailed(botId, config.name, managed, err);
+    }
+  }
+  async connect(botId, config, managed, secrets) {
     const domain = resolveLarkDomain(config.domain);
     const client = new Lark2.Client({
       appId: config.appId,
@@ -135408,20 +135420,37 @@ var FeishuBotManager = class {
       domain,
       loggerLevel: Lark2.LoggerLevel.error
     });
+    const markConnected = /* @__PURE__ */ __name(() => {
+      if (managed.stopped) return;
+      this.logs.info("feishu", `WebSocket connected for "${config.name}" (${config.domain})`, botId);
+      this.emitRuntime(botId, {
+        state: "connected",
+        connectedAt: Date.now(),
+        reconnectAttempt: 0,
+        activeTasks: this.getRuntime(botId).activeTasks
+      });
+    }, "markConnected");
     const wsClient = new Lark2.WSClient({
       appId: config.appId,
       appSecret: secrets.appSecret,
       domain,
       loggerLevel: Lark2.LoggerLevel.warn,
-      autoReconnect: true
+      httpInstance: wsHttpInstance,
+      autoReconnect: true,
+      onReady: markConnected,
+      onReconnected: markConnected,
+      onReconnecting: /* @__PURE__ */ __name(() => {
+        if (managed.stopped) return;
+        this.emitRuntime(botId, {
+          state: "reconnecting",
+          reconnectAttempt: 1,
+          activeTasks: this.getRuntime(botId).activeTasks
+        });
+      }, "onReconnecting"),
+      onError: /* @__PURE__ */ __name((err) => this.connectionFailed(botId, config.name, managed, err), "onError")
     });
-    const managed = {
-      botId,
-      client,
-      wsClient,
-      stopped: false
-    };
-    this.connections.set(botId, managed);
+    managed.client = client;
+    managed.wsClient = wsClient;
     const eventDispatcher = new Lark2.EventDispatcher({
       verificationToken: secrets.verificationToken || "",
       encryptKey: secrets.encryptKey || ""
@@ -135516,67 +135545,33 @@ var FeishuBotManager = class {
         }
       }, "card.action.trigger")
     });
-    try {
-      await wsClient.start({ eventDispatcher });
-      if (managed.stopped) {
-        this.safeCloseWs(wsClient);
-        return;
-      }
-      this.logs.info("feishu", `WebSocket connected for "${config.name}" (${config.domain})`, botId);
-      this.emitRuntime(botId, {
-        ...this.getRuntime(botId),
-        state: "connected",
-        connectedAt: Date.now(),
-        reconnectAttempt: 0,
-        lastError: void 0
-      });
-    } catch (err) {
-      if (managed.stopped) return;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const isAuthErr = errMsg.includes("99991663") || errMsg.includes("10003") || errMsg.toLowerCase().includes("invalid") || errMsg.toLowerCase().includes("secret");
-      this.logs.error("feishu", `WebSocket connection failed: ${errMsg}`, botId);
-      this.emitRuntime(botId, {
-        ...this.getRuntime(botId),
-        state: isAuthErr ? "error" : "reconnecting",
-        lastError: errMsg,
-        reconnectAttempt: attempt + 1
-      });
-      if (attempt === 0 || isAuthErr) {
-        await notifyUser(
-          this.orca,
-          `Feishu Bot "${config.name}"`,
-          isAuthErr ? `Credential error: ${errMsg}` : `Connection failed, retrying: ${errMsg}`
-        );
-      }
-      if (!isAuthErr) {
-        const delay2 = Math.min(MAX_BACKOFF_MS, 2e3 * Math.pow(2, Math.min(attempt, 5)));
-        managed.reconnectTimer = setTimeout(() => {
-          if (!managed.stopped) {
-            void this.connectWithRetry(botId, attempt + 1);
-          }
-        }, delay2);
-      }
-    }
+    await wsClient.start({ eventDispatcher });
   }
-  safeCloseWs(wsClient) {
+  connectionFailed(botId, botName, managed, err) {
+    if (managed.stopped) return;
+    const errMsg = this.logs.sanitize(err instanceof Error ? err.message : String(err));
+    this.closeConnection(botId);
+    this.logs.error("feishu", `WebSocket connection failed: ${errMsg}`, botId);
+    this.emitRuntime(botId, {
+      state: "error",
+      lastError: errMsg,
+      reconnectAttempt: this.getRuntime(botId).reconnectAttempt,
+      activeTasks: this.getRuntime(botId).activeTasks
+    });
+    void notifyUser(this.orca, `Feishu Bot "${botName}"`, errMsg);
+  }
+  closeConnection(botId) {
+    const existing = this.connections.get(botId);
+    if (!existing) return;
+    existing.stopped = true;
+    this.connections.delete(botId);
     try {
-      const maybeCloseable = wsClient;
-      if (typeof maybeCloseable.close === "function") {
-        maybeCloseable.close({ force: true });
-      }
+      existing.wsClient?.close({ force: true });
     } catch {
     }
   }
-  async stopBot(botId) {
-    const existing = this.connections.get(botId);
-    if (existing) {
-      existing.stopped = true;
-      if (existing.reconnectTimer) {
-        clearTimeout(existing.reconnectTimer);
-      }
-      this.safeCloseWs(existing.wsClient);
-      this.connections.delete(botId);
-    }
+  stopBot(botId) {
+    this.closeConnection(botId);
     this.emitRuntime(botId, {
       state: "stopped",
       reconnectAttempt: 0,
@@ -135592,9 +135587,8 @@ var FeishuBotManager = class {
       }
     }
   }
-  async stopAll() {
-    const ids = Array.from(this.connections.keys());
-    await Promise.all(ids.map((id) => this.stopBot(id)));
+  stopAll() {
+    for (const id of this.connections.keys()) this.stopBot(id);
   }
 };
 
@@ -139282,12 +139276,14 @@ async function activate(orca) {
     const all = botStore.listConfigs();
     let online = 0;
     let errored = 0;
+    let reconnecting = false;
     for (const cfg of all) {
       const st = botManager.getRuntime(cfg.id).state;
       if (st === "connected") online += 1;
       if (st === "error") errored += 1;
+      if (st === "reconnecting") reconnecting = true;
     }
-    const tone = errored > 0 ? "warning" : online > 0 ? "success" : "neutral";
+    const tone = errored > 0 ? "danger" : reconnecting ? "warning" : online > 0 ? "success" : "neutral";
     const text = all.length === 0 ? "Feishu: idle" : errored > 0 ? `Feishu: ${online}/${all.length} (${errored} err)` : `Feishu: ${online} online`;
     await updateStatusBar(orca, {
       text,
@@ -139381,6 +139377,12 @@ async function activate(orca) {
     const input = validateBotUpdateInput(raw);
     const before = botStore.getConfig(input.id);
     const updated = await botStore.update(input);
+    const credsChanged = before && (before.appId !== updated.appId || before.domain !== updated.domain || Boolean(input.appSecret) || input.verificationToken !== void 0 || input.encryptKey !== void 0);
+    if (updated.enabled && (credsChanged || !before?.enabled)) {
+      void botManager.startBot(updated.id);
+    } else if (!updated.enabled) {
+      botManager.stopBot(updated.id);
+    }
     if (before && (before.environment !== updated.environment || before.workspaceId !== updated.workspaceId || before.agentId !== updated.agentId)) {
       await sessionStore.clearAllOrcaBindingsForBot(updated.id);
       orca.panels.post("bridge.sessionsUpdated", {
@@ -139395,12 +139397,6 @@ async function activate(orca) {
         sessions: jsonClean2(sessionStore.listByBot(updated.id))
       });
     }
-    const credsChanged = before && (before.appId !== updated.appId || before.domain !== updated.domain || Boolean(input.appSecret) || input.verificationToken !== void 0 || input.encryptKey !== void 0);
-    if (updated.enabled && credsChanged) {
-      void botManager.startBot(updated.id);
-    } else if (!updated.enabled) {
-      await botManager.stopBot(updated.id);
-    }
     logs.info("bots", `Updated bot "${updated.name}"`, updated.id);
     const bot = jsonClean2(toBotView(updated.id));
     orca.panels.post("bridge.botUpdated", { bot });
@@ -139410,7 +139406,7 @@ async function activate(orca) {
   orca.panels.handle("bots.delete", async (raw) => {
     const { id } = validateIdInput(raw);
     const existing = botStore.getConfig(id);
-    await botManager.stopBot(id);
+    botManager.stopBot(id);
     await sessionStore.clear(id);
     pipeline.clearHistory(id);
     await botStore.delete(id);
@@ -139425,7 +139421,7 @@ async function activate(orca) {
     if (enabled) {
       void botManager.startBot(id);
     } else {
-      await botManager.stopBot(id);
+      botManager.stopBot(id);
     }
     logs.info("bots", `Bot ${enabled ? "enabled" : "disabled"}`, id);
     const bot = jsonClean2(toBotView(id));
@@ -139578,7 +139574,7 @@ async function activate(orca) {
     } catch {
     }
     qrOnboarding.cancelAll();
-    await botManager.stopAll();
+    botManager.stopAll();
   }, "activeTeardown");
 }
 __name(activate, "activate");

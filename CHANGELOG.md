@@ -2,6 +2,15 @@
 
 All notable changes to **Feishu Agent Bridge** will be documented in this file.
 
+## [0.3.4] - 2026-12-05
+
+### Changed
+- Refreshed the plugin cover to show the flow from a Feishu message through an Orca workspace to a streaming reply card.
+- Simplified the bot settings panel with rounded controls, subtle scroll fades, native workspace selection, a compact floating save bar, and a minimal loading screen.
+
+### Fixed
+- Bot status only shows connected after the Feishu SDK reports that the connection is ready. Saving invalid credentials no longer leaves the previous connected status visible.
+
 ## [0.3.3] - 2026-12-05
 
 ### Fixed

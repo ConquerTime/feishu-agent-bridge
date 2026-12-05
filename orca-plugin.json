@@ -4,12 +4,12 @@
   "execution": "trusted-worker",
   "id": "feishu-agent-bridge",
   "name": "Feishu Agent Bridge",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "将飞书 / Lark 机器人通过长连接接入本机 Orca Coding Agent（支持扫码一键创建）。使用方式：先打开任意会话/工作区，点击顶部主标签栏「+」选择 Feishu Agent Bridge，或展开右上角右侧布局选择机器人图标。",
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.webp",
-    "alt": "Feishu Bridge：连接飞书与 Orca，让工作更高效"
+    "alt": "Feishu Agent Bridge：飞书发任务，Orca 工作区执行，飞书流式卡片回复"
   },
   "repository": "https://github.com/evanbiz08/feishu-agent-bridge",
   "license": "MIT",

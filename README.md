@@ -1,4 +1,4 @@
-![Feishu Bridge：连接飞书与 Orca，让工作更高效](assets/cover.webp)
+![Feishu Agent Bridge：飞书发任务，Orca 工作区执行，飞书流式卡片回复](assets/cover.webp)
 
 # Feishu Agent Bridge（飞书智能体桥接）
 
@@ -44,7 +44,7 @@ orca plugin validate .
 
 ## 接入飞书机器人的两种方式
 
-点击面板右上角 **「+ 添加机器人」**：
+首次使用时点击 **「接入第一个机器人」**；已有机器人时点击列表旁的 **「+」**：
 
 ### 1. 扫码 / 浏览器一键授权（推荐，零手动配置）
 - 基于飞书官方 SDK `Lark.registerApp` 设备授权流，在弹窗中直接生成二维码与授权链接。

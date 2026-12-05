@@ -1,7 +1,7 @@
 import * as Lark from '@larksuiteoapi/node-sdk'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { BotConfig, BotRuntimeStatus, FeishuChatType } from '../../shared/types'
-import type { BotStore } from '../store/botStore'
+import type { BotSecrets, BotStore } from '../store/botStore'
 import { notifyUser } from '../store/hostCall'
 import type { LogStore } from '../store/logStore'
 import { MessageDeduper } from './dedupe'
@@ -51,11 +51,9 @@ export interface CardActionResponse {
 }
 
 interface ManagedConnection {
-  botId: string
-  client: Lark.Client
-  wsClient: Lark.WSClient
+  client?: Lark.Client
+  wsClient?: Lark.WSClient
   stopped: boolean
-  reconnectTimer?: ReturnType<typeof setTimeout>
 }
 
 export interface BotManagerHandlers {
@@ -68,7 +66,32 @@ export interface BotManagerHandlers {
   onRuntimeChange: (botId: string, runtime: BotRuntimeStatus) => void
 }
 
-const MAX_BACKOFF_MS = 60_000
+// SDK 1.77 reads data.URL before checking the endpoint's error code. Some
+// rejected credentials come back without data at all. Keep the code visible
+// to the SDK so its terminal-error callback can report the rejected connection.
+function normalizeEndpointReply<T>(reply: T): T {
+  if (reply && typeof reply === 'object' && 'code' in reply &&
+      typeof reply.code === 'number' && reply.code !== 0 &&
+      (!('data' in reply) || reply.data == null)) {
+    return { ...reply, data: {} }
+  }
+  return reply
+}
+
+const wsHttpInstance: Lark.HttpInstance = Object.create(Lark.defaultHttpInstance)
+wsHttpInstance.request = async <T = unknown, R = T, D = unknown>(opts: Lark.HttpRequestOptions<D>): Promise<R> => {
+  try {
+    // The SDK's response interceptor returns the response body, not the Axios envelope.
+    const reply = await Lark.defaultHttpInstance.request<T, R, D>(opts)
+    return normalizeEndpointReply(reply as R)
+  } catch (err) {
+    const response = (err as { response?: { status?: number } } | null)?.response
+    if (response?.status === 401 || response?.status === 403) {
+      return { code: 514, msg: 'App ID or App Secret was rejected by Feishu / Lark.', data: {} } as R
+    }
+    throw err
+  }
+}
 
 export class FeishuBotManager {
   private readonly connections = new Map<string, ManagedConnection>()
@@ -116,46 +139,41 @@ export class FeishuBotManager {
   }
 
   async startBot(botId: string): Promise<void> {
-    await this.stopBot(botId)
-
+    this.closeConnection(botId)
     const config = this.botStore.getConfig(botId)
-    if (!config || !config.enabled) {
-      this.emitRuntime(botId, { state: 'stopped', reconnectAttempt: 0, activeTasks: 0 })
+    if (!config?.enabled) {
+      this.stopBot(botId)
       return
     }
 
-    const secrets = await this.botStore.getSecrets(botId)
-    if (!secrets?.appSecret) {
-      const errMsg = 'Missing App Secret in encrypted store'
-      this.logs.error('feishu', errMsg, botId)
-      this.emitRuntime(botId, {
-        state: 'error',
-        lastError: errMsg,
-        reconnectAttempt: 0,
-        activeTasks: 0
-      })
-      await notifyUser(this.orca, `Feishu Bot "${config.name}"`, errMsg)
-      return
-    }
+    const managed: ManagedConnection = { stopped: false }
+    this.connections.set(botId, managed)
+    this.emitRuntime(botId, {
+      state: 'connecting',
+      reconnectAttempt: 0,
+      activeTasks: this.getRuntime(botId).activeTasks
+    })
+    try {
+      // WSClient.start silently returns for malformed IDs instead of firing onError.
+      if (!/^cli_[0-9a-fA-F]{16}$/.test(config.appId)) {
+        throw new Error('Invalid App ID format: expected cli_ followed by 16 hexadecimal characters.')
+      }
+      const secrets = await this.botStore.getSecrets(botId)
+      if (managed.stopped) return
+      if (!secrets?.appSecret) throw new Error('Missing App Secret in encrypted store')
 
-    await this.connectWithRetry(botId, 0)
+      await this.connect(botId, config, managed, secrets)
+    } catch (err) {
+      this.connectionFailed(botId, config.name, managed, err)
+    }
   }
 
-  private async connectWithRetry(botId: string, attempt: number): Promise<void> {
-    const config = this.botStore.getConfig(botId)
-    if (!config || !config.enabled) return
-
-    const secrets = await this.botStore.getSecrets(botId)
-    if (!secrets?.appSecret) return
-
-    const prevRt = this.getRuntime(botId)
-    this.emitRuntime(botId, {
-      ...prevRt,
-      state: attempt === 0 ? 'connecting' : 'reconnecting',
-      reconnectAttempt: attempt,
-      lastError: attempt === 0 ? undefined : prevRt.lastError
-    })
-
+  private async connect(
+    botId: string,
+    config: BotConfig,
+    managed: ManagedConnection,
+    secrets: BotSecrets
+  ): Promise<void> {
     const domain = resolveLarkDomain(config.domain)
     const client = new Lark.Client({
       appId: config.appId,
@@ -164,21 +182,37 @@ export class FeishuBotManager {
       loggerLevel: Lark.LoggerLevel.error
     })
 
+    const markConnected = () => {
+      if (managed.stopped) return
+      this.logs.info('feishu', `WebSocket connected for "${config.name}" (${config.domain})`, botId)
+      this.emitRuntime(botId, {
+        state: 'connected',
+        connectedAt: Date.now(),
+        reconnectAttempt: 0,
+        activeTasks: this.getRuntime(botId).activeTasks
+      })
+    }
     const wsClient = new Lark.WSClient({
       appId: config.appId,
       appSecret: secrets.appSecret,
       domain,
       loggerLevel: Lark.LoggerLevel.warn,
-      autoReconnect: true
+      httpInstance: wsHttpInstance,
+      autoReconnect: true,
+      onReady: markConnected,
+      onReconnected: markConnected,
+      onReconnecting: () => {
+        if (managed.stopped) return
+        this.emitRuntime(botId, {
+          state: 'reconnecting',
+          reconnectAttempt: 1,
+          activeTasks: this.getRuntime(botId).activeTasks
+        })
+      },
+      onError: (err) => this.connectionFailed(botId, config.name, managed, err)
     })
-
-    const managed: ManagedConnection = {
-      botId,
-      client,
-      wsClient,
-      stopped: false
-    }
-    this.connections.set(botId, managed)
+    managed.client = client
+    managed.wsClient = wsClient
 
     const eventDispatcher = new Lark.EventDispatcher({
       verificationToken: secrets.verificationToken || '',
@@ -295,77 +329,39 @@ export class FeishuBotManager {
       }
     })
 
-    try {
-      await wsClient.start({ eventDispatcher })
-      if (managed.stopped) {
-        this.safeCloseWs(wsClient)
-        return
-      }
-      this.logs.info('feishu', `WebSocket connected for "${config.name}" (${config.domain})`, botId)
-      this.emitRuntime(botId, {
-        ...this.getRuntime(botId),
-        state: 'connected',
-        connectedAt: Date.now(),
-        reconnectAttempt: 0,
-        lastError: undefined
-      })
-    } catch (err) {
-      if (managed.stopped) return
-      const errMsg = err instanceof Error ? err.message : String(err)
-      const isAuthErr =
-        errMsg.includes('99991663') ||
-        errMsg.includes('10003') ||
-        errMsg.toLowerCase().includes('invalid') ||
-        errMsg.toLowerCase().includes('secret')
-
-      this.logs.error('feishu', `WebSocket connection failed: ${errMsg}`, botId)
-      this.emitRuntime(botId, {
-        ...this.getRuntime(botId),
-        state: isAuthErr ? 'error' : 'reconnecting',
-        lastError: errMsg,
-        reconnectAttempt: attempt + 1
-      })
-
-      if (attempt === 0 || isAuthErr) {
-        await notifyUser(
-          this.orca,
-          `Feishu Bot "${config.name}"`,
-          isAuthErr ? `Credential error: ${errMsg}` : `Connection failed, retrying: ${errMsg}`
-        )
-      }
-
-      if (!isAuthErr) {
-        const delay = Math.min(MAX_BACKOFF_MS, 2000 * Math.pow(2, Math.min(attempt, 5)))
-        managed.reconnectTimer = setTimeout(() => {
-          if (!managed.stopped) {
-            void this.connectWithRetry(botId, attempt + 1)
-          }
-        }, delay)
-      }
-    }
+    // start() schedules the SDK handshake. Only onReady / onReconnected
+    // prove that the socket is actually open.
+    await wsClient.start({ eventDispatcher })
   }
 
-  private safeCloseWs(wsClient: Lark.WSClient): void {
-    try {
-      const maybeCloseable = wsClient as unknown as { close?: (opts?: { force?: boolean }) => void }
-      if (typeof maybeCloseable.close === 'function') {
-        maybeCloseable.close({ force: true })
-      }
-    } catch {
-      // Ignore close errors
-    }
+  private connectionFailed(botId: string, botName: string, managed: ManagedConnection, err: unknown): void {
+    if (managed.stopped) return
+    const errMsg = this.logs.sanitize(err instanceof Error ? err.message : String(err))
+    this.closeConnection(botId)
+    this.logs.error('feishu', `WebSocket connection failed: ${errMsg}`, botId)
+    this.emitRuntime(botId, {
+      state: 'error',
+      lastError: errMsg,
+      reconnectAttempt: this.getRuntime(botId).reconnectAttempt,
+      activeTasks: this.getRuntime(botId).activeTasks
+    })
+    void notifyUser(this.orca, `Feishu Bot "${botName}"`, errMsg)
   }
 
-  async stopBot(botId: string): Promise<void> {
+  private closeConnection(botId: string): void {
     const existing = this.connections.get(botId)
-    if (existing) {
-      existing.stopped = true
-      if (existing.reconnectTimer) {
-        clearTimeout(existing.reconnectTimer)
-      }
-      this.safeCloseWs(existing.wsClient)
-      this.connections.delete(botId)
+    if (!existing) return
+    existing.stopped = true
+    this.connections.delete(botId)
+    try {
+      existing.wsClient?.close({ force: true })
+    } catch {
+      // Ignore close errors; callbacks on this connection are now stale.
     }
+  }
+
+  stopBot(botId: string): void {
+    this.closeConnection(botId)
     this.emitRuntime(botId, {
       state: 'stopped',
       reconnectAttempt: 0,
@@ -384,8 +380,7 @@ export class FeishuBotManager {
     }
   }
 
-  async stopAll(): Promise<void> {
-    const ids = Array.from(this.connections.keys())
-    await Promise.all(ids.map((id) => this.stopBot(id)))
+  stopAll(): void {
+    for (const id of this.connections.keys()) this.stopBot(id)
   }
 }

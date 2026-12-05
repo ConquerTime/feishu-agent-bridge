@@ -83,8 +83,8 @@ function H() {
 }
 __name(H, "H");
 function L(n2, l3, u4, t3, i3, r3, o3, e3, f4, c3, a3) {
-  var s3, h3, p3, v3, y3, _2, g2 = t3 && t3.__k || w, m3 = l3.length;
-  for (f4 = T(u4, l3, g2, f4, m3), s3 = 0; s3 < m3; s3++) null != (p3 = u4.__k[s3]) && (h3 = -1 != p3.__i && g2[p3.__i] || d, p3.__i = s3, _2 = q(n2, p3, h3, i3, r3, o3, e3, f4, c3, a3), v3 = p3.__e, p3.ref && h3.ref != p3.ref && (h3.ref && J(h3.ref, null, p3), a3.push(p3.ref, p3.__c || v3, p3)), null == y3 && null != v3 && (y3 = v3), 4 & p3.__u ? (f4 = j(p3, f4, n2), h3.__e && (h3.__e = null)) : "function" == typeof p3.type && void 0 !== _2 ? f4 = _2 : v3 && (f4 = v3.nextSibling), p3.__u &= -7);
+  var s3, h3, p3, v3, y3, _3, g2 = t3 && t3.__k || w, m3 = l3.length;
+  for (f4 = T(u4, l3, g2, f4, m3), s3 = 0; s3 < m3; s3++) null != (p3 = u4.__k[s3]) && (h3 = -1 != p3.__i && g2[p3.__i] || d, p3.__i = s3, _3 = q(n2, p3, h3, i3, r3, o3, e3, f4, c3, a3), v3 = p3.__e, p3.ref && h3.ref != p3.ref && (h3.ref && J(h3.ref, null, p3), a3.push(p3.ref, p3.__c || v3, p3)), null == y3 && null != v3 && (y3 = v3), 4 & p3.__u ? (f4 = j(p3, f4, n2), h3.__e && (h3.__e = null)) : "function" == typeof p3.type && void 0 !== _3 ? f4 = _3 : v3 && (f4 = v3.nextSibling), p3.__u &= -7);
   return u4.__e = y3, f4;
 }
 __name(L, "L");
@@ -152,7 +152,7 @@ function V(n2) {
 }
 __name(V, "V");
 function q(n2, u4, t3, i3, r3, o3, e3, f4, c3, a3) {
-  var s3, h3, p3, v3, y3, d3, _2, k3, x2, M, I2, P2, A3, H2, T3, j3, F = u4.type;
+  var s3, h3, p3, v3, y3, d3, _3, k3, x2, M, I2, P2, A3, H2, T3, j3, F = u4.type;
   if (void 0 !== u4.constructor) return null;
   128 & t3.__u && (c3 = !!(32 & t3.__u), o3 = [f4 = u4.__e = t3.__e]), (s3 = l.__b) && s3(u4);
   n: if ("function" == typeof F) {
@@ -167,14 +167,14 @@ function q(n2, u4, t3, i3, r3, o3, e3, f4, c3, a3) {
           break n;
         }
         null != p3.componentWillUpdate && p3.componentWillUpdate(x2, p3.__s, P2), M && null != p3.componentDidUpdate && p3.__h.push(function() {
-          p3.componentDidUpdate(y3, d3, _2);
+          p3.componentDidUpdate(y3, d3, _3);
         });
       }
       if (p3.context = P2, p3.props = x2, p3.__P = n2, p3.__e = false, A3 = l.__r, H2 = 0, M) p3.state = p3.__s, p3.__d = false, A3 && A3(u4), s3 = p3.render(p3.props, p3.state, p3.context), w.push.apply(p3.__h, p3._sb), p3._sb = [];
       else do {
         p3.__d = false, A3 && A3(u4), s3 = p3.render(p3.props, p3.state, p3.context), p3.state = p3.__s;
       } while (p3.__d && ++H2 < 25);
-      p3.state = p3.__s, null != p3.getChildContext && (i3 = m(m({}, i3), p3.getChildContext())), M && !v3 && null != p3.getSnapshotBeforeUpdate && (_2 = p3.getSnapshotBeforeUpdate(y3, d3)), T3 = null != s3 && s3.type === S && null == s3.key ? E(s3.props.children) : s3, f4 = L(n2, g(T3) ? T3 : [T3], u4, t3, i3, r3, o3, e3, f4, c3, a3), p3.base = u4.__e, u4.__u &= -161, p3.__h.length && e3.push(p3), k3 && (p3.__E = p3.__ = null);
+      p3.state = p3.__s, null != p3.getChildContext && (i3 = m(m({}, i3), p3.getChildContext())), M && !v3 && null != p3.getSnapshotBeforeUpdate && (_3 = p3.getSnapshotBeforeUpdate(y3, d3)), T3 = null != s3 && s3.type === S && null == s3.key ? E(s3.props.children) : s3, f4 = L(n2, g(T3) ? T3 : [T3], u4, t3, i3, r3, o3, e3, f4, c3, a3), p3.base = u4.__e, u4.__u &= -161, p3.__h.length && e3.push(p3), k3 && (p3.__E = p3.__ = null);
     } catch (n3) {
       if (e3.length = h3, u4.__v = null, c3 || null != o3) {
         if (n3.then) {
@@ -210,7 +210,7 @@ function E(n2) {
 }
 __name(E, "E");
 function G(u4, t3, i3, r3, o3, e3, f4, c3, a3) {
-  var s3, h3, p3, v3, y3, w3, _2, m3 = i3.props || d, k3 = t3.props, x2 = t3.type;
+  var s3, h3, p3, v3, y3, w3, _3, m3 = i3.props || d, k3 = t3.props, x2 = t3.type;
   if ("svg" == x2 ? o3 = "http://www.w3.org/2000/svg" : "math" == x2 ? o3 = "http://www.w3.org/1998/Math/MathML" : o3 || (o3 = "http://www.w3.org/1999/xhtml"), null != e3) {
     for (s3 = 0; s3 < e3.length; s3++) if ((y3 = e3[s3]) && "setAttribute" in y3 == !!x2 && (x2 ? y3.localName == x2 : 3 == y3.nodeType)) {
       u4 = y3, e3[s3] = null;
@@ -225,10 +225,10 @@ function G(u4, t3, i3, r3, o3, e3, f4, c3, a3) {
   else {
     if (e3 = "textarea" == x2 && null != k3.defaultValue ? null : e3 && n.call(u4.childNodes), !c3 && null != e3) for (m3 = {}, s3 = 0; s3 < u4.attributes.length; s3++) m3[(y3 = u4.attributes[s3]).name] = y3.value;
     for (s3 in m3) y3 = m3[s3], "dangerouslySetInnerHTML" == s3 ? p3 = y3 : "children" == s3 || s3 in k3 || "value" == s3 && "defaultValue" in k3 || "checked" == s3 && "defaultChecked" in k3 || N(u4, s3, null, y3, o3);
-    for (s3 in k3) y3 = k3[s3], "children" == s3 ? v3 = y3 : "dangerouslySetInnerHTML" == s3 ? h3 = y3 : "value" == s3 ? w3 = y3 : "checked" == s3 ? _2 = y3 : c3 && "function" != typeof y3 || m3[s3] === y3 || N(u4, s3, y3, m3[s3], o3);
+    for (s3 in k3) y3 = k3[s3], "children" == s3 ? v3 = y3 : "dangerouslySetInnerHTML" == s3 ? h3 = y3 : "value" == s3 ? w3 = y3 : "checked" == s3 ? _3 = y3 : c3 && "function" != typeof y3 || m3[s3] === y3 || N(u4, s3, y3, m3[s3], o3);
     if (h3) c3 || p3 && (h3.__html == p3.__html || h3.__html == u4.innerHTML) || (u4.innerHTML = h3.__html), t3.__k = [];
     else if (p3 && (u4.innerHTML = ""), L("template" == t3.type ? u4.content : u4, g(v3) ? v3 : [v3], t3, i3, r3, "foreignObject" == x2 ? "http://www.w3.org/1999/xhtml" : o3, e3, f4, e3 ? e3[0] : i3.__k && $(i3, 0), c3, a3), null != e3) for (s3 = e3.length; s3--; ) b(e3[s3]);
-    c3 && "textarea" != x2 || (s3 = "value", "progress" == x2 && null == w3 ? u4.removeAttribute("value") : null != w3 && (w3 !== u4[s3] || "progress" == x2 && !w3 || "option" == x2 && w3 != m3[s3]) && N(u4, s3, w3, m3[s3], o3), s3 = "checked", null != _2 && _2 != u4[s3] && N(u4, s3, _2, m3[s3], o3));
+    c3 && "textarea" != x2 || (s3 = "value", "progress" == x2 && null == w3 ? u4.removeAttribute("value") : null != w3 && (w3 !== u4[s3] || "progress" == x2 && !w3 || "option" == x2 && w3 != m3[s3]) && N(u4, s3, w3, m3[s3], o3), s3 = "checked", null != _3 && _3 != u4[s3] && N(u4, s3, _3, m3[s3], o3));
   }
   return u4;
 }
@@ -348,6 +348,11 @@ function h2(n2, u4) {
   !c2.__s && C2(i3.__H, u4) && (i3.__ = n2, i3.u = u4, r2.__H.__h.push(i3));
 }
 __name(h2, "h");
+function _2(n2, u4) {
+  var i3 = s2(t2++, 4);
+  !c2.__s && C2(i3.__H, u4) && (i3.__ = n2, i3.u = u4, r2.__h.push(i3));
+}
+__name(_2, "_");
 function A2(n2) {
   return o2 = 5, T2(function() {
     return { current: n2 };
@@ -472,16 +477,12 @@ __name(detectInitialLocale, "detectInitialLocale");
 var zh = {
   appTitle: "\u98DE\u4E66\u667A\u80FD\u4F53\u6865\u63A5",
   appSubtitle: "Feishu / Lark \u2192 Orca Agent",
+  loadingPanel: "\u6B63\u5728\u52A0\u8F7D\u673A\u5668\u4EBA\u914D\u7F6E\u2026",
   addBot: "\u6DFB\u52A0\u673A\u5668\u4EBA",
+  botListLabel: "\u673A\u5668\u4EBA\u5217\u8868",
   noBotsTitle: "\u5C06\u98DE\u4E66\u673A\u5668\u4EBA\u63A5\u5165 Orca Agent",
-  noBotsSubtitle: "\u901A\u8FC7\u98DE\u4E66\u957F\u8FDE\u63A5\u63A5\u6536\u6D88\u606F\uFF0C\u4EA4\u7ED9\u672C\u673A Coding Agent \u5904\u7406\u5E76\u56DE\u4F20\u7ED3\u679C\uFF0C\u65E0\u9700\u516C\u7F51\u670D\u52A1\u5668\u3002",
-  step1Title: "1. \u63A5\u5165\u673A\u5668\u4EBA",
-  step1Desc: "\u5728\u98DE\u4E66\u5F00\u653E\u5E73\u53F0\u521B\u5EFA\u4F01\u4E1A\u81EA\u5EFA\u5E94\u7528\u5E76\u5F00\u542F\u957F\u8FDE\u63A5\uFF0C\u586B\u5165 App ID \u4E0E App Secret\u3002",
-  step2Title: "2. \u7F16\u5199\u89C4\u5219",
-  step2Desc: "\u8BBE\u5B9A\u673A\u5668\u4EBA\u7684\u89D2\u8272\u63D0\u793A\u8BCD\u3001\u8BBF\u95EE\u767D\u540D\u5355\u3001\u7FA4\u804A @ \u89E6\u53D1\u89C4\u5219\u4E0E\u56DE\u590D\u65B9\u5F0F\u3002",
-  step3Title: "3. \u7ED1\u5B9A\u667A\u80FD\u4F53",
-  step3Desc: "\u7ED1\u5B9A Orca \u5DF2\u542F\u7528\u7684\u667A\u80FD\u4F53\u4E0E\u5DE5\u4F5C\u533A\u76EE\u5F55\uFF0C\u652F\u6301\u79C1\u804A\u3001\u7FA4\u804A\u53CA\u7FA4\u804A\u8BDD\u9898\u72EC\u7ACB\u4E0A\u4E0B\u6587\u3002",
-  startSetup: "\u5F00\u59CB\u63A5\u5165\u7B2C\u4E00\u4E2A\u673A\u5668\u4EBA",
+  noBotsSubtitle: "\u8BA9\u672C\u673A Orca \u667A\u80FD\u4F53\u56DE\u590D\u98DE\u4E66\u6D88\u606F\uFF0C\u65E0\u9700\u516C\u7F51\u670D\u52A1\u5668\u3002",
+  startSetup: "\u63A5\u5165\u7B2C\u4E00\u4E2A\u673A\u5668\u4EBA",
   capabilityWarningTitle: "\u5BBF\u4E3B\u80FD\u529B\u53D7\u9650\u63D0\u9192",
   secretsUnavailable: "\u5F53\u524D\u7CFB\u7EDF\u672A\u68C0\u6D4B\u5230\u53EF\u7528\u7684\u52A0\u5BC6\u5BC6\u94A5\u94FE\uFF08secrets.protection = unavailable\uFF09\uFF0C\u654F\u611F\u51ED\u8BC1\u53EF\u80FD\u65E0\u6CD5\u5B89\u5168\u4FDD\u5B58\u3002",
   statusStopped: "\u672A\u542F\u52A8",
@@ -568,6 +569,15 @@ var zh = {
   followWorkspaceAgent: "\u8DDF\u968F\u5DE5\u4F5C\u533A\u9ED8\u8BA4 Agent",
   followWorkspaceAgentHint: "\u7559\u7A7A\u5219\u590D\u7528\u5DE5\u4F5C\u533A\u521B\u5EFA\u65F6\u7684 Agent\uFF1B\u663E\u5F0F\u9009\u62E9\u4F1A\u8986\u76D6\u5DE5\u4F5C\u533A\u9ED8\u8BA4 Agent\u3002",
   unsavedChanges: "\u6709\u672A\u4FDD\u5B58\u66F4\u6539",
+  discard: "\u653E\u5F03",
+  configChanged: "\u673A\u5668\u4EBA\u914D\u7F6E\u5DF2\u5728\u522B\u5904\u66F4\u65B0\u3002\u8BF7\u5148\u5907\u4EFD\u4F60\u7684\u4FEE\u6539\uFF0C\u518D\u653E\u5F03\u5F53\u524D\u8349\u7A3F\u4EE5\u52A0\u8F7D\u6700\u65B0\u914D\u7F6E\u3002",
+  botEnabled: "\u542F\u7528\u673A\u5668\u4EBA",
+  switchBotTitle: "\u6709\u672A\u4FDD\u5B58\u7684\u66F4\u6539",
+  switchBotDesc: "\u5207\u6362\u673A\u5668\u4EBA\u4F1A\u4E22\u5F03\u5F53\u524D\u8349\u7A3F\u3002\u4F60\u4E5F\u53EF\u4EE5\u53D6\u6D88\uFF0C\u5148\u4FDD\u5B58\u66F4\u6539\u3002",
+  discardAndSwitch: "\u653E\u5F03\u5E76\u5207\u6362",
+  listsSection: "\u540D\u5355\u4E0E\u7BA1\u7406\u5458",
+  dangerZone: "\u5371\u9669\u64CD\u4F5C",
+  connectedSince: "\u8FDE\u63A5\u4E8E",
   clearTasks: "\u6E05\u7A7A\u8BB0\u5F55",
   clearSessionsConfirmTitle: "\u786E\u8BA4\u6E05\u9664\u4F1A\u8BDD\u5386\u53F2\uFF1F",
   clearSessionsConfirmDesc: "\u6E05\u9664\u540E\uFF0C\u673A\u5668\u4EBA\u5728\u5BF9\u5E94\u7FA4\u804A\u6216\u79C1\u804A\u4E2D\u5C06\u4ECE\u7A7A\u4E0A\u4E0B\u6587\u91CD\u65B0\u5F00\u59CB\u3002",
@@ -658,7 +668,6 @@ var zh = {
   avatarUrlLabel: "\u673A\u5668\u4EBA\u56FE\u6807\uFF08\u652F\u6301 CDN \u56FE\u7247\u94FE\u63A5\u6216\u9884\u8BBE\u56FE\u6807\uFF09",
   avatarUrlPlaceholder: "\u8F93\u5165 https://... \u56FE\u6807\u94FE\u63A5",
   avatarApplyBtn: "\u5E94\u7528\u56FE\u6807",
-  openMainTabHint: "\u63D0\u793A\uFF1A\u4E5F\u53EF\u70B9\u51FB\u4E3B\u5DE5\u4F5C\u533A\u9876\u90E8\u6807\u7B7E\u680F\u300C+\u300D\u2192 \u9009\u62E9 Feishu Agent Bridge \u5728\u5BBD\u5C4F\u4E3B\u6807\u7B7E\u9875\u6253\u5F00\u3002",
   next: "\u4E0B\u4E00\u6B65",
   back: "\u4E0A\u4E00\u6B65",
   finishCreate: "\u5B8C\u6210\u5E76\u521B\u5EFA",
@@ -670,15 +679,11 @@ var zh = {
 var en = {
   appTitle: "Feishu Agent Bridge",
   appSubtitle: "Feishu / Lark \u2192 Orca Agent",
+  loadingPanel: "Loading bot settings\u2026",
   addBot: "Add Bot",
+  botListLabel: "Bot list",
   noBotsTitle: "Connect Feishu Bots to Orca Agents",
-  noBotsSubtitle: "Receive Feishu/Lark messages over WebSocket long connection, run local coding agents, and reply directly\u2014no public server needed.",
-  step1Title: "1. Connect a Bot",
-  step1Desc: "Create an Enterprise Self-Built App on Feishu Open Platform with WebSocket enabled, then enter App ID & App Secret.",
-  step2Title: "2. Configure Rules",
-  step2Desc: "Customize the bot System Prompt, allowlists, @mention rules, and reply mode.",
-  step3Title: "3. Bind an Agent",
-  step3Desc: "Connect an Orca agent and workspace with isolated Direct, Group, and Topic sessions.",
+  noBotsSubtitle: "Let local Orca agents reply to Feishu and Lark messages. No public server needed.",
   startSetup: "Add Your First Bot",
   capabilityWarningTitle: "Limited Host Capabilities",
   secretsUnavailable: "OS keyring is unavailable (secrets.protection = unavailable). Credentials may not be securely stored.",
@@ -766,6 +771,15 @@ var en = {
   followWorkspaceAgent: "Follow the workspace default agent",
   followWorkspaceAgentHint: "Empty reuses the workspace creation-time agent; an explicit pick overrides it.",
   unsavedChanges: "Unsaved changes",
+  discard: "Discard",
+  configChanged: "This bot was updated elsewhere. Copy your changes before discarding the draft to load the latest settings.",
+  botEnabled: "Enable bot",
+  switchBotTitle: "Unsaved changes",
+  switchBotDesc: "Switching bots will discard this draft. Cancel to save your changes first.",
+  discardAndSwitch: "Discard and Switch",
+  listsSection: "Allow / deny lists & admins",
+  dangerZone: "Danger zone",
+  connectedSince: "Connected since",
   clearTasks: "Clear History",
   clearSessionsConfirmTitle: "Clear session history?",
   clearSessionsConfirmDesc: "The bot will start with a fresh context in the affected chat(s).",
@@ -856,7 +870,6 @@ var en = {
   avatarUrlLabel: "Bot Icon (CDN Image URL or Presets)",
   avatarUrlPlaceholder: "https://... image URL",
   avatarApplyBtn: "Apply Icon",
-  openMainTabHint: 'Tip: Click "+" in the main workspace tab bar \u2192 Feishu Agent Bridge to open in a full-width tab.',
   next: "Next",
   back: "Back",
   finishCreate: "Create Bot",
@@ -977,7 +990,7 @@ function SessionTarget({
 __name(SessionTarget, "SessionTarget");
 
 // src/panel/components/Icons.tsx
-function BotStrokeIcon({ size = 18 }) {
+function StrokeIcon({ size, weight = 1.8, children }) {
   return /* @__PURE__ */ u3(
     "svg",
     {
@@ -986,42 +999,41 @@ function BotStrokeIcon({ size = 18 }) {
       viewBox: "0 0 24 24",
       fill: "none",
       stroke: "currentColor",
-      "stroke-width": "1.75",
+      "stroke-width": weight,
       "stroke-linecap": "round",
       "stroke-linejoin": "round",
       "aria-hidden": "true",
       style: "flex-shrink: 0; display: block;",
-      children: [
-        /* @__PURE__ */ u3("path", { d: "M12 8V4H8" }),
-        /* @__PURE__ */ u3("rect", { width: "16", height: "12", x: "4", y: "8", rx: "2.5" }),
-        /* @__PURE__ */ u3("path", { d: "M2 14h2" }),
-        /* @__PURE__ */ u3("path", { d: "M20 14h2" }),
-        /* @__PURE__ */ u3("path", { d: "M15 13v2" }),
-        /* @__PURE__ */ u3("path", { d: "M9 13v2" })
-      ]
+      children
     }
   );
+}
+__name(StrokeIcon, "StrokeIcon");
+function BotStrokeIcon({ size = 18 }) {
+  return /* @__PURE__ */ u3(StrokeIcon, { size, children: [
+    /* @__PURE__ */ u3("path", { d: "M12 8V4H8" }),
+    /* @__PURE__ */ u3("rect", { width: "16", height: "12", x: "4", y: "8", rx: "2.5" }),
+    /* @__PURE__ */ u3("path", { d: "M2 14h2M20 14h2M15 13v2M9 13v2" })
+  ] });
 }
 __name(BotStrokeIcon, "BotStrokeIcon");
 function CheckStrokeIcon({ size = 11 }) {
-  return /* @__PURE__ */ u3(
-    "svg",
-    {
-      width: size,
-      height: size,
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "3",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-      "aria-hidden": "true",
-      style: "display: block;",
-      children: /* @__PURE__ */ u3("path", { d: "M20 6 9 17l-5-5" })
-    }
-  );
+  return /* @__PURE__ */ u3(StrokeIcon, { size, weight: 2.5, children: /* @__PURE__ */ u3("path", { d: "M20 6 9 17l-5-5" }) });
 }
 __name(CheckStrokeIcon, "CheckStrokeIcon");
+function PlusStrokeIcon({ size = 16 }) {
+  return /* @__PURE__ */ u3(StrokeIcon, { size, children: /* @__PURE__ */ u3("path", { d: "M5 12h14M12 5v14" }) });
+}
+__name(PlusStrokeIcon, "PlusStrokeIcon");
+function RefreshStrokeIcon() {
+  return /* @__PURE__ */ u3(StrokeIcon, { size: 15, children: [
+    /* @__PURE__ */ u3("path", { d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" }),
+    /* @__PURE__ */ u3("path", { d: "M21 3v5h-5" }),
+    /* @__PURE__ */ u3("path", { d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" }),
+    /* @__PURE__ */ u3("path", { d: "M8 16H3v5" })
+  ] });
+}
+__name(RefreshStrokeIcon, "RefreshStrokeIcon");
 
 // src/panel/components/CheckboxRow.tsx
 function CheckboxRow({ checked, onChange, label, hint }) {
@@ -1051,6 +1063,38 @@ function CheckboxRow({ checked, onChange, label, hint }) {
   );
 }
 __name(CheckboxRow, "CheckboxRow");
+
+// src/panel/components/WorkspaceSelect.tsx
+function workspaceLabel(workspace) {
+  const name = workspace.name.replace(/^refs\/heads\//, "");
+  const branch = workspace.branch?.replace(/^refs\/heads\//, "");
+  const prefix = workspace.project ? `${workspace.project} / ` : "";
+  return `${prefix}${name}${branch && branch !== name ? ` (${branch})` : ""}`;
+}
+__name(workspaceLabel, "workspaceLabel");
+function WorkspaceSelect({ id, value, workspaces, t: t3, onChange }) {
+  const selected = workspaces.find((workspace) => workspace.id === value);
+  const activeSuffix = /* @__PURE__ */ __name((workspace) => workspace.isActive ? ` \xB7 ${t3.workspaceActive}` : "", "activeSuffix");
+  return /* @__PURE__ */ u3(
+    "select",
+    {
+      id,
+      class: "fab-select",
+      value,
+      title: selected ? workspaceLabel(selected) + activeSuffix(selected) : t3.followActiveWorkspace,
+      onChange: (e3) => onChange(e3.currentTarget.value),
+      children: [
+        /* @__PURE__ */ u3("option", { value: "", children: t3.followActiveWorkspace }),
+        workspaces.map((workspace) => {
+          const label = workspaceLabel(workspace);
+          const suffix = activeSuffix(workspace);
+          return /* @__PURE__ */ u3("option", { value: workspace.id, children: label + suffix }, workspace.id);
+        })
+      ]
+    }
+  );
+}
+__name(WorkspaceSelect, "WorkspaceSelect");
 
 // src/panel/components/AddBotWizard.tsx
 function AddBotWizard({
@@ -1517,21 +1561,15 @@ function AddBotWizard({
         /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.environmentHint })
       ] }),
       /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-        /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.workspaceLabel }),
+        /* @__PURE__ */ u3("label", { class: "fab-label", for: "fab-wizard-workspace", children: t3.workspaceLabel }),
         /* @__PURE__ */ u3(
-          "select",
+          WorkspaceSelect,
           {
-            class: "fab-select",
+            id: "fab-wizard-workspace",
+            workspaces: envWorkspaces,
             value: workspaceId,
-            onChange: (e3) => setWorkspaceId(e3.currentTarget.value),
-            children: [
-              /* @__PURE__ */ u3("option", { value: "", children: t3.followActiveWorkspace }),
-              envWorkspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.id, children: [
-                ws.project ? `${ws.project} / ` : "",
-                ws.name,
-                ws.branch ? ` (${ws.branch})` : ""
-              ] }, ws.id))
-            ]
+            t: t3,
+            onChange: setWorkspaceId
           }
         ),
         /* @__PURE__ */ u3("span", { class: "fab-hint", children: selectedWorkspace ? `${t3.workspacePath}: ${selectedWorkspace.path}` : t3.followActiveWorkspaceHint })
@@ -1651,6 +1689,53 @@ function AddBotWizard({
 }
 __name(AddBotWizard, "AddBotWizard");
 
+// src/panel/components/BotListScroll.tsx
+function BotListScroll({ children, label }) {
+  const viewport = A2(null);
+  const track = A2(null);
+  const [canGoBack, setCanGoBack] = d2(false);
+  const [canGoForward, setCanGoForward] = d2(false);
+  const updateEdges = /* @__PURE__ */ __name(() => {
+    const el = viewport.current;
+    if (!el) return;
+    setCanGoBack(el.scrollLeft > 2);
+    setCanGoForward(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
+  }, "updateEdges");
+  _2(() => {
+    updateEdges();
+    if (!viewport.current || !track.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateEdges);
+    observer.observe(viewport.current);
+    observer.observe(track.current);
+    return () => observer.disconnect();
+  }, []);
+  return /* @__PURE__ */ u3("div", { class: "fab-bot-list-frame", children: [
+    /* @__PURE__ */ u3(
+      "div",
+      {
+        class: "fab-bot-list",
+        role: "region",
+        "aria-label": label,
+        tabIndex: canGoBack || canGoForward ? 0 : void 0,
+        ref: viewport,
+        onScroll: updateEdges,
+        onWheel: (e3) => {
+          const el = e3.currentTarget;
+          if (el.scrollWidth <= el.clientWidth || e3.ctrlKey || Math.abs(e3.deltaX) >= Math.abs(e3.deltaY)) return;
+          if (e3.deltaY < 0 ? !canGoBack : !canGoForward) return;
+          e3.preventDefault();
+          const units = e3.deltaMode === 1 ? 16 : e3.deltaMode === 2 ? el.clientWidth : 1;
+          el.scrollLeft += e3.deltaY * units;
+        },
+        children: /* @__PURE__ */ u3("div", { class: "fab-bot-list-track", ref: track, children })
+      }
+    ),
+    canGoBack && /* @__PURE__ */ u3("span", { class: "fab-bot-list-fade is-left", "aria-hidden": "true" }),
+    canGoForward && /* @__PURE__ */ u3("span", { class: "fab-bot-list-fade is-right", "aria-hidden": "true" })
+  ] });
+}
+__name(BotListScroll, "BotListScroll");
+
 // src/panel/components/ScrollRow.tsx
 function ScrollRow({ children, className = "", align = "start" }) {
   const ref = A2(null);
@@ -1730,12 +1815,11 @@ function chatTypeLabel(chatType, t3) {
   }
 }
 __name(chatTypeLabel, "chatTypeLabel");
-function chatTypeBadgeClass(chatType) {
-  if (chatType === "topic") return "fab-badge fab-badge-topic";
-  if (chatType === "group") return "fab-badge fab-badge-group";
-  return "fab-badge";
+function editableConfigKey(config) {
+  const { enabled: _enabled, updatedAt: _updatedAt, avatarDataUri: _avatar, botOpenId: _openId, ...settings } = config;
+  return JSON.stringify(settings);
 }
-__name(chatTypeBadgeClass, "chatTypeBadgeClass");
+__name(editableConfigKey, "editableConfigKey");
 function sessionPrimaryTitle(sess) {
   if (sess.chatType === "topic") {
     if (sess.threadId) return sess.threadId;
@@ -1755,6 +1839,7 @@ function App() {
   const [loading, setLoading] = d2(true);
   const [loadError, setLoadError] = d2("");
   const [selectedBotId, setSelectedBotId] = d2(null);
+  const [pendingBotId, setPendingBotId] = d2(null);
   const [activeTab, setActiveTab] = d2("overview");
   const [showWizard, setShowWizard] = d2(false);
   const [confirmDeleteId, setConfirmDeleteId] = d2(null);
@@ -1799,6 +1884,8 @@ function App() {
   const [testingBot, setTestingBot] = d2(false);
   const [botTestResult, setBotTestResult] = d2(null);
   const [saveError, setSaveError] = d2("");
+  const [draftBase, setDraftBase] = d2(null);
+  const discardDialogRef = A2(null);
   const logBoxRef = A2(null);
   const showToast = /* @__PURE__ */ __name((msg) => {
     setToast(msg);
@@ -1810,9 +1897,8 @@ function App() {
     if (!snapshot || snapshot.bots.length === 0) return null;
     return snapshot.bots.find((b2) => b2.config.id === selectedBotId) ?? snapshot.bots[0] ?? null;
   }, [snapshot, selectedBotId]);
-  h2(() => {
-    if (!selectedBot) return;
-    const c3 = selectedBot.config;
+  function loadDraft(c3) {
+    setDraftBase(c3);
     setDraftName(c3.name);
     setDraftDesc(c3.description);
     setDraftDomain(c3.domain);
@@ -1847,13 +1933,14 @@ function App() {
     setDraftAutoArtifactOnLongReply(c3.autoArtifactOnLongReply ?? true);
     setBotTestResult(null);
     setSaveError("");
-  }, [selectedBot?.config.id, selectedBot?.config.updatedAt]);
+  }
+  __name(loadDraft, "loadDraft");
   const isDirty = T2(() => {
-    if (!selectedBot) return false;
-    const c3 = selectedBot.config;
+    if (!draftBase) return false;
+    const c3 = draftBase;
     return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftEnvironment !== (c3.environment || "local") || draftWorkspaceId !== (c3.workspaceId ?? "") || draftCwd !== c3.cwd || draftContextDir !== (c3.contextDir ?? "") || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyFormat !== (c3.replyFormat ?? "card") || draftReactionEnabled !== (c3.reactionEnabled ?? true) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns || draftProactiveAlerts !== (c3.proactiveAlerts ?? true) || draftAutoFetchThreadContext !== (c3.autoFetchThreadContext ?? true) || draftAutoArtifactOnLongReply !== (c3.autoArtifactOnLongReply ?? true);
   }, [
-    selectedBot,
+    draftBase,
     draftName,
     draftDesc,
     draftDomain,
@@ -1887,6 +1974,21 @@ function App() {
     draftAutoFetchThreadContext,
     draftAutoArtifactOnLongReply
   ]);
+  const selectedConfig = selectedBot?.config;
+  const configChanged = !!draftBase && !!selectedConfig && editableConfigKey(draftBase) !== editableConfigKey(selectedConfig);
+  _2(() => {
+    if (!selectedConfig) {
+      setDraftBase(null);
+    } else if (draftBase?.id !== selectedConfig.id || !isDirty && !saving && configChanged) {
+      loadDraft(selectedConfig);
+    }
+  }, [selectedConfig, draftBase, isDirty, saving, configChanged]);
+  _2(() => {
+    const dialog = discardDialogRef.current;
+    if (!pendingBotId || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [pendingBotId]);
   h2(() => {
     let mounted = true;
     const load = /* @__PURE__ */ __name(async () => {
@@ -1970,32 +2072,49 @@ function App() {
   const handleSaveBotRef = A2(async () => void 0);
   h2(() => {
     const onKeyDown = /* @__PURE__ */ __name((e3) => {
+      if (pendingBotId) return;
       if (e3.key === "Escape") {
         setShowWizard(false);
         setConfirmDeleteId(null);
         setConfirmClearSessions(null);
       } else if ((e3.metaKey || e3.ctrlKey) && e3.key.toLowerCase() === "s") {
         e3.preventDefault();
-        if (selectedBot && isDirty && !saving) {
+        if (selectedBot && isDirty && !saving && !showWizard && !confirmDeleteId && !confirmClearSessions) {
           void handleSaveBotRef.current();
         }
       }
     }, "onKeyDown");
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedBot, isDirty, saving]);
+  }, [selectedBot, isDirty, saving, pendingBotId, showWizard, confirmDeleteId, confirmClearSessions]);
   h2(() => {
     if (activeTab === "logs" && logBoxRef.current) {
       logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
     }
   }, [activeTab, snapshot?.logs.length]);
+  const handleSelectBot = /* @__PURE__ */ __name((id) => {
+    if (saving || id === selectedBot?.config.id) return;
+    if (isDirty) {
+      setPendingBotId(id);
+    } else {
+      setSelectedBotId(id);
+    }
+  }, "handleSelectBot");
+  const closeDiscardDialog = /* @__PURE__ */ __name(() => {
+    discardDialogRef.current?.close();
+    setPendingBotId(null);
+  }, "closeDiscardDialog");
   const handleCreateBot = /* @__PURE__ */ __name(async (input) => {
     const { bot } = await requestWorker("bots.create", input);
-    setSelectedBotId(bot.config.id);
+    if (!isDirty) setSelectedBotId(bot.config.id);
     showToast(t3.savedToast);
   }, "handleCreateBot");
   const handleSaveBot = /* @__PURE__ */ __name(async () => {
-    if (!selectedBot) return;
+    if (!selectedBot || !isDirty || saving) return;
+    if (configChanged) {
+      setSaveError(t3.configChanged);
+      return;
+    }
     if (!draftName.trim() || !draftAppId.trim()) {
       setSaveError(t3.errRequired);
       return;
@@ -2043,10 +2162,14 @@ function App() {
         autoFetchThreadContext: draftAutoFetchThreadContext,
         autoArtifactOnLongReply: draftAutoArtifactOnLongReply
       };
-      await requestWorker("bots.update", payload);
-      setDraftAppSecret("");
-      setDraftVerificationToken("");
-      setDraftEncryptKey("");
+      const { bot } = await requestWorker("bots.update", payload);
+      setSnapshot((prev) => prev && {
+        ...prev,
+        bots: prev.bots.map(
+          (item) => item.config.id === bot.config.id && item.config.updatedAt < bot.config.updatedAt ? bot : item
+        )
+      });
+      loadDraft(bot.config);
       showToast(t3.savedToast);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
@@ -2055,8 +2178,10 @@ function App() {
     }
   }, "handleSaveBot");
   handleSaveBotRef.current = handleSaveBot;
-  const handleToggleBot = /* @__PURE__ */ __name(async (bot, e3) => {
-    e3?.stopPropagation();
+  const handleDiscard = /* @__PURE__ */ __name(() => {
+    if (selectedConfig) loadDraft(selectedConfig);
+  }, "handleDiscard");
+  const handleToggleBot = /* @__PURE__ */ __name(async (bot) => {
     try {
       await requestWorker("bots.toggle", {
         id: bot.config.id,
@@ -2066,6 +2191,14 @@ function App() {
       showToast(err instanceof Error ? err.message : String(err));
     }
   }, "handleToggleBot");
+  const handleReconnectBot = /* @__PURE__ */ __name(async () => {
+    if (!selectedBot) return;
+    try {
+      await requestWorker("bots.reconnect", { id: selectedBot.config.id });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  }, "handleReconnectBot");
   const handleRefreshAgents = /* @__PURE__ */ __name(async () => {
     setRefreshingAgents(true);
     try {
@@ -2181,38 +2314,34 @@ function App() {
       showToast("Clipboard unavailable");
     }
   }, "copyLogs");
+  if (loading) {
+    return /* @__PURE__ */ u3("div", { class: "fab-shell fab-loading-screen", children: /* @__PURE__ */ u3("div", { class: "fab-load-track", role: "progressbar", "aria-label": t3.loadingPanel }) });
+  }
+  const saveKey = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "\u2318S" : "Ctrl+S";
+  const hasBots = !!snapshot && snapshot.bots.length > 0 && !!selectedBot;
+  const brand = /* @__PURE__ */ u3("div", { class: "fab-brand", children: [
+    /* @__PURE__ */ u3("span", { class: "fab-brand-icon-wrap", children: /* @__PURE__ */ u3("img", { src: "./icon.png", width: "28", height: "28", alt: "" }) }),
+    /* @__PURE__ */ u3("div", { class: "fab-brand-text", children: [
+      /* @__PURE__ */ u3("div", { class: "fab-brand-title", children: t3.appTitle }),
+      /* @__PURE__ */ u3("div", { class: "fab-brand-sub", children: t3.appSubtitle })
+    ] })
+  ] });
+  const langButton = /* @__PURE__ */ u3(
+    "button",
+    {
+      type: "button",
+      class: "fab-btn fab-btn-ghost fab-btn-sm",
+      onClick: () => setLocale((l3) => l3 === "zh" ? "en" : "zh"),
+      title: "Switch Language",
+      children: locale === "zh" ? "EN" : "\u4E2D\u6587"
+    }
+  );
   return /* @__PURE__ */ u3("div", { class: "fab-shell", children: [
-    /* @__PURE__ */ u3("header", { class: "fab-topbar", children: [
-      /* @__PURE__ */ u3("div", { class: "fab-brand", children: [
-        /* @__PURE__ */ u3("span", { class: "fab-brand-icon-wrap", children: /* @__PURE__ */ u3("img", { src: "./icon.png", width: "24", height: "24", alt: "" }) }),
-        /* @__PURE__ */ u3("div", { class: "fab-brand-title", children: t3.appTitle })
-      ] }),
-      /* @__PURE__ */ u3("div", { class: "fab-topbar-actions", children: [
-        /* @__PURE__ */ u3(
-          "button",
-          {
-            type: "button",
-            class: "fab-btn fab-btn-sm",
-            onClick: () => setLocale((l3) => l3 === "zh" ? "en" : "zh"),
-            title: "Switch Language",
-            children: locale === "zh" ? "EN" : "\u4E2D\u6587"
-          }
-        ),
-        /* @__PURE__ */ u3(
-          "button",
-          {
-            type: "button",
-            class: "fab-btn fab-btn-primary fab-btn-sm",
-            onClick: () => setShowWizard(true),
-            children: [
-              "+ ",
-              t3.addBot
-            ]
-          }
-        )
-      ] })
+    !hasBots && /* @__PURE__ */ u3("header", { class: "fab-topbar", children: [
+      brand,
+      langButton
     ] }),
-    (snapshot?.capabilities.secretsProtection === "unavailable" || missingCapabilities.length > 0) && /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger", style: "margin: 8px 16px 0;", children: [
+    (snapshot?.capabilities.secretsProtection === "unavailable" || missingCapabilities.length > 0) && /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger fab-alert-banner", children: [
       /* @__PURE__ */ u3("strong", { children: [
         t3.capabilityWarningTitle,
         ": "
@@ -2227,126 +2356,115 @@ function App() {
         missingCapabilities.join(", ")
       ] })
     ] }),
-    loading && /* @__PURE__ */ u3("div", { style: "padding: 20px; display: flex; flex-direction: column; gap: 12px;", children: [
-      /* @__PURE__ */ u3("div", { class: "fab-skeleton", style: "width: 40%; height: 22px;" }),
-      /* @__PURE__ */ u3("div", { class: "fab-skeleton", style: "width: 100%; height: 80px;" }),
-      /* @__PURE__ */ u3("div", { class: "fab-skeleton", style: "width: 85%; height: 80px;" })
-    ] }),
-    !loading && loadError && /* @__PURE__ */ u3("div", { style: "padding: 20px;", children: /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger", children: loadError }) }),
-    !loading && snapshot && snapshot.bots.length === 0 && /* @__PURE__ */ u3("div", { class: "fab-empty", children: /* @__PURE__ */ u3("div", { class: "fab-empty-inner", children: [
-      /* @__PURE__ */ u3("div", { class: "fab-empty-hero", children: [
-        /* @__PURE__ */ u3("h1", { children: t3.noBotsTitle }),
-        /* @__PURE__ */ u3("p", { children: t3.noBotsSubtitle })
-      ] }),
-      /* @__PURE__ */ u3("div", { class: "fab-steps-grid", children: [
-        /* @__PURE__ */ u3("div", { class: "fab-step-card", children: [
-          /* @__PURE__ */ u3("h3", { children: t3.step1Title }),
-          /* @__PURE__ */ u3("p", { children: t3.step1Desc })
-        ] }),
-        /* @__PURE__ */ u3("div", { class: "fab-step-card", children: [
-          /* @__PURE__ */ u3("h3", { children: t3.step2Title }),
-          /* @__PURE__ */ u3("p", { children: t3.step2Desc })
-        ] }),
-        /* @__PURE__ */ u3("div", { class: "fab-step-card", children: [
-          /* @__PURE__ */ u3("h3", { children: t3.step3Title }),
-          /* @__PURE__ */ u3("p", { children: t3.step3Desc })
-        ] })
-      ] }),
-      /* @__PURE__ */ u3("div", { style: "display: flex; flex-direction: column; align-items: center; gap: 10px;", children: [
-        /* @__PURE__ */ u3(
-          "button",
-          {
-            type: "button",
-            class: "fab-btn fab-btn-primary",
-            onClick: () => setShowWizard(true),
-            children: [
-              "+ ",
-              t3.startSetup
-            ]
-          }
-        ),
-        /* @__PURE__ */ u3("div", { class: "fab-hint", style: "text-align: center;", children: t3.openMainTabHint })
-      ] })
+    loadError && /* @__PURE__ */ u3("div", { class: "fab-loading", children: /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger", children: loadError }) }),
+    snapshot && snapshot.bots.length === 0 && /* @__PURE__ */ u3("div", { class: "fab-empty", children: /* @__PURE__ */ u3("div", { class: "fab-empty-inner", children: [
+      /* @__PURE__ */ u3("h1", { children: t3.noBotsTitle }),
+      /* @__PURE__ */ u3("p", { children: t3.noBotsSubtitle }),
+      /* @__PURE__ */ u3(
+        "button",
+        {
+          type: "button",
+          class: "fab-btn fab-btn-primary fab-btn-lg",
+          onClick: () => setShowWizard(true),
+          children: [
+            /* @__PURE__ */ u3(PlusStrokeIcon, {}),
+            t3.startSetup
+          ]
+        }
+      )
     ] }) }),
-    !loading && snapshot && snapshot.bots.length > 0 && selectedBot && /* @__PURE__ */ u3("div", { class: "fab-main", children: [
-      /* @__PURE__ */ u3("aside", { class: "fab-sidebar", "aria-label": "Bots", children: snapshot.bots.map((bot) => {
-        const isSelected = bot.config.id === selectedBot.config.id;
-        return /* @__PURE__ */ u3(
-          "div",
-          {
-            class: `fab-bot-row ${isSelected ? "is-selected" : ""}`,
-            role: "button",
-            tabIndex: 0,
-            onClick: () => setSelectedBotId(bot.config.id),
-            onKeyDown: (e3) => {
-              if (e3.key === "Enter" || e3.key === " ") {
-                e3.preventDefault();
-                setSelectedBotId(bot.config.id);
-              }
-            },
-            children: [
-              /* @__PURE__ */ u3("div", { class: "fab-avatar", children: bot.config.avatarDataUri ? /* @__PURE__ */ u3("img", { src: bot.config.avatarDataUri, alt: bot.config.name }) : /* @__PURE__ */ u3(BotStrokeIcon, { size: 17 }) }),
-              /* @__PURE__ */ u3("div", { class: "fab-bot-meta", children: [
-                /* @__PURE__ */ u3("div", { class: "fab-bot-name", children: bot.config.name }),
-                /* @__PURE__ */ u3("div", { class: "fab-bot-status-line", children: [
-                  /* @__PURE__ */ u3("span", { class: `fab-dot ${bot.runtime.state}` }),
-                  /* @__PURE__ */ u3("span", { children: statusLabel(bot.runtime.state, t3) })
-                ] })
-              ] }),
-              /* @__PURE__ */ u3(
-                "button",
-                {
-                  type: "button",
-                  class: "fab-switch",
-                  role: "switch",
-                  "aria-checked": bot.config.enabled,
-                  "aria-label": bot.config.name,
-                  onClick: (e3) => handleToggleBot(bot, e3),
-                  children: /* @__PURE__ */ u3("span", { class: "fab-switch-thumb" })
-                }
-              )
-            ]
-          },
-          bot.config.id
-        );
-      }) }),
-      /* @__PURE__ */ u3("section", { class: "fab-detail", children: [
-        /* @__PURE__ */ u3("div", { class: "fab-detail-header", children: [
-          /* @__PURE__ */ u3("div", { class: "fab-detail-title-group", children: [
-            /* @__PURE__ */ u3("div", { class: "fab-avatar", style: "width: 36px; height: 36px;", children: selectedBot.config.avatarDataUri ? /* @__PURE__ */ u3("img", { src: selectedBot.config.avatarDataUri, alt: selectedBot.config.name }) : /* @__PURE__ */ u3(BotStrokeIcon, { size: 18 }) }),
-            /* @__PURE__ */ u3("div", { class: "fab-detail-title-text", children: [
-              /* @__PURE__ */ u3("h2", { class: "fab-detail-title", children: selectedBot.config.name }),
-              /* @__PURE__ */ u3("p", { class: "fab-detail-desc", children: selectedBot.config.description || `${selectedBot.config.domain.toUpperCase()} \xB7 ${selectedBot.config.appId}` })
-            ] })
-          ] }),
-          /* @__PURE__ */ u3(ScrollRow, { align: "end", className: "fab-header-actions", children: [
-            isDirty && /* @__PURE__ */ u3("span", { class: "fab-badge fab-badge-primary", children: t3.unsavedChanges }),
-            /* @__PURE__ */ u3("span", { class: "fab-badge", children: [
-              /* @__PURE__ */ u3("span", { class: `fab-dot ${selectedBot.runtime.state}` }),
-              statusLabel(selectedBot.runtime.state, t3)
-            ] }),
+    hasBots && snapshot && selectedBot && /* @__PURE__ */ u3("div", { class: "fab-main", children: [
+      /* @__PURE__ */ u3("aside", { class: "fab-sidebar", "aria-label": "Bots", children: [
+        /* @__PURE__ */ u3("div", { class: "fab-sidebar-brand", children: brand }),
+        /* @__PURE__ */ u3(BotListScroll, { label: t3.botListLabel, children: snapshot.bots.map((bot) => {
+          const isSelected = bot.config.id === selectedBot.config.id;
+          return /* @__PURE__ */ u3("div", { class: `fab-bot-row ${isSelected ? "is-selected" : ""}`, children: [
             /* @__PURE__ */ u3(
               "button",
               {
                 type: "button",
-                class: "fab-btn fab-btn-sm",
-                onClick: () => requestWorker("bots.reconnect", { id: selectedBot.config.id }),
-                children: t3.reconnect
+                class: "fab-bot-select",
+                "aria-current": isSelected ? "true" : void 0,
+                disabled: saving,
+                onClick: () => handleSelectBot(bot.config.id),
+                children: [
+                  /* @__PURE__ */ u3("span", { class: "fab-avatar", "aria-hidden": "true", children: [
+                    bot.config.avatarDataUri ? /* @__PURE__ */ u3("img", { src: bot.config.avatarDataUri, alt: "" }) : /* @__PURE__ */ u3(BotStrokeIcon, { size: 17 }),
+                    /* @__PURE__ */ u3("span", { class: `fab-connection-dot ${bot.runtime.state}` })
+                  ] }),
+                  /* @__PURE__ */ u3("span", { class: "fab-bot-meta", children: [
+                    /* @__PURE__ */ u3("span", { class: "fab-bot-name", children: bot.config.name }),
+                    /* @__PURE__ */ u3("span", { class: "fab-bot-status-line", children: statusLabel(bot.runtime.state, t3) })
+                  ] })
+                ]
               }
             ),
             /* @__PURE__ */ u3(
               "button",
               {
                 type: "button",
-                class: "fab-btn fab-btn-primary fab-btn-sm",
-                disabled: saving || !isDirty,
-                onClick: handleSaveBot,
-                children: saving ? t3.saving : t3.save
+                class: "fab-switch",
+                role: "switch",
+                "aria-checked": bot.config.enabled,
+                "aria-label": `${t3.botEnabled}: ${bot.config.name}`,
+                disabled: saving,
+                onClick: () => handleToggleBot(bot),
+                children: /* @__PURE__ */ u3("span", { class: "fab-switch-thumb" })
               }
             )
-          ] })
+          ] }, bot.config.id);
+        }) }),
+        /* @__PURE__ */ u3("div", { class: "fab-sidebar-foot", children: [
+          /* @__PURE__ */ u3(
+            "button",
+            {
+              type: "button",
+              class: "fab-btn fab-btn-block fab-add-bot",
+              "aria-label": t3.addBot,
+              title: t3.addBot,
+              disabled: saving,
+              onClick: () => setShowWizard(true),
+              children: [
+                /* @__PURE__ */ u3(PlusStrokeIcon, {}),
+                /* @__PURE__ */ u3("span", { class: "fab-add-bot-label", children: t3.addBot })
+              ]
+            }
+          ),
+          langButton
+        ] })
+      ] }),
+      /* @__PURE__ */ u3("section", { class: `fab-detail${isDirty ? " has-savebar" : ""}`, children: [
+        /* @__PURE__ */ u3("div", { class: "fab-detail-header", children: [
+          /* @__PURE__ */ u3("div", { class: "fab-detail-title-group", children: [
+            /* @__PURE__ */ u3("div", { class: "fab-avatar fab-avatar-lg", "aria-hidden": "true", children: [
+              selectedBot.config.avatarDataUri ? /* @__PURE__ */ u3("img", { src: selectedBot.config.avatarDataUri, alt: "" }) : /* @__PURE__ */ u3(BotStrokeIcon, { size: 22 }),
+              /* @__PURE__ */ u3("span", { class: `fab-connection-dot ${selectedBot.runtime.state}` })
+            ] }),
+            /* @__PURE__ */ u3("div", { class: "fab-detail-title-text", children: [
+              /* @__PURE__ */ u3("h2", { class: "fab-detail-title", children: selectedBot.config.name }),
+              /* @__PURE__ */ u3("div", { class: "fab-detail-meta", children: [
+                /* @__PURE__ */ u3("span", { class: `fab-connection-label ${selectedBot.runtime.state}`, role: "status", title: selectedBot.runtime.state === "connected" && selectedBot.runtime.connectedAt ? `${t3.connectedSince} ${new Date(selectedBot.runtime.connectedAt).toLocaleString()}` : void 0, children: statusLabel(selectedBot.runtime.state, t3) }),
+                /* @__PURE__ */ u3("span", { class: "fab-detail-desc", children: selectedBot.config.description || `${selectedBot.config.domain.toUpperCase()} \xB7 ${selectedBot.config.appId}` })
+              ] })
+            ] })
+          ] }),
+          /* @__PURE__ */ u3(
+            "button",
+            {
+              type: "button",
+              class: "fab-btn fab-btn-sm fab-reconnect",
+              "aria-label": t3.reconnect,
+              title: t3.reconnect,
+              disabled: saving,
+              onClick: handleReconnectBot,
+              children: [
+                /* @__PURE__ */ u3(RefreshStrokeIcon, {}),
+                /* @__PURE__ */ u3("span", { class: "fab-reconnect-label", children: t3.reconnect })
+              ]
+            }
+          )
         ] }),
-        saveError && /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger", style: "margin: 8px 20px 0;", children: saveError }),
+        saveError && /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger fab-alert-inline", role: "alert", children: saveError }),
         /* @__PURE__ */ u3("nav", { class: "fab-tabs", role: "tablist", children: [
           ["overview", t3.tabOverview],
           ["rules", t3.tabRules],
@@ -2365,9 +2483,9 @@ function App() {
           },
           tabId
         )) }),
-        /* @__PURE__ */ u3("div", { class: "fab-tab-body", children: [
+        /* @__PURE__ */ u3("div", { class: "fab-tab-body", inert: saving, "aria-busy": saving, children: [
           activeTab === "overview" && /* @__PURE__ */ u3(S, { children: [
-            selectedBot.runtime.lastError && /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger", children: [
+            selectedBot.runtime.lastError && /* @__PURE__ */ u3("div", { class: `fab-alert ${selectedBot.runtime.state === "error" ? "fab-alert-danger" : "fab-alert-warn"}`, children: [
               /* @__PURE__ */ u3("strong", { children: [
                 statusLabel(selectedBot.runtime.state, t3),
                 ": "
@@ -2393,132 +2511,13 @@ function App() {
               ] })
             ] }),
             /* @__PURE__ */ u3("div", { class: "fab-card", children: [
-              /* @__PURE__ */ u3("div", { class: "fab-card-header", children: /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.credentialsSection }) }),
-              /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.botName }),
-                  /* @__PURE__ */ u3(
-                    "input",
-                    {
-                      class: "fab-input",
-                      value: draftName,
-                      onInput: (e3) => setDraftName(e3.currentTarget.value)
-                    }
-                  )
-                ] }),
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.domain }),
-                  /* @__PURE__ */ u3(
-                    "select",
-                    {
-                      class: "fab-select",
-                      value: draftDomain,
-                      onChange: (e3) => setDraftDomain(e3.currentTarget.value),
-                      children: [
-                        /* @__PURE__ */ u3("option", { value: "feishu", children: t3.domainFeishu }),
-                        /* @__PURE__ */ u3("option", { value: "lark", children: t3.domainLark })
-                      ]
-                    }
-                  )
-                ] })
-              ] }),
-              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.botDesc }),
-                /* @__PURE__ */ u3(
-                  "input",
-                  {
-                    class: "fab-input",
-                    value: draftDesc,
-                    placeholder: t3.botDescPlaceholder,
-                    onInput: (e3) => setDraftDesc(e3.currentTarget.value)
-                  }
-                )
-              ] }),
-              /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.appId }),
-                  /* @__PURE__ */ u3(
-                    "input",
-                    {
-                      class: "fab-input",
-                      value: draftAppId,
-                      onInput: (e3) => setDraftAppId(e3.currentTarget.value)
-                    }
-                  )
-                ] }),
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.appSecret }),
-                  /* @__PURE__ */ u3(
-                    "input",
-                    {
-                      class: "fab-input",
-                      type: "password",
-                      value: draftAppSecret,
-                      placeholder: selectedBot.secrets.hasAppSecret ? `************ (${selectedBot.secrets.appSecretMasked})` : t3.appSecretPlaceholderNew,
-                      onInput: (e3) => setDraftAppSecret(e3.currentTarget.value)
-                    }
-                  )
-                ] })
-              ] }),
-              /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.verificationToken }),
-                  /* @__PURE__ */ u3(
-                    "input",
-                    {
-                      class: "fab-input",
-                      type: "password",
-                      value: draftVerificationToken,
-                      placeholder: selectedBot.secrets.hasVerificationToken ? `************ (${selectedBot.secrets.verificationTokenMasked})` : t3.appSecretPlaceholderKeep,
-                      onInput: (e3) => setDraftVerificationToken(e3.currentTarget.value)
-                    }
-                  )
-                ] }),
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.encryptKey }),
-                  /* @__PURE__ */ u3(
-                    "input",
-                    {
-                      class: "fab-input",
-                      type: "password",
-                      value: draftEncryptKey,
-                      placeholder: selectedBot.secrets.hasEncryptKey ? `************ (${selectedBot.secrets.encryptKeyMasked})` : t3.appSecretPlaceholderKeep,
-                      onInput: (e3) => setDraftEncryptKey(e3.currentTarget.value)
-                    }
-                  )
-                ] })
-              ] }),
-              botTestResult && /* @__PURE__ */ u3("div", { class: `fab-alert ${botTestResult.ok ? "" : "fab-alert-danger"}`, children: botTestResult.ok ? `${t3.testSuccess}: ${botTestResult.botName ?? ""}` : `${t3.testFailed}: ${botTestResult.error ?? ""}` }),
-              /* @__PURE__ */ u3("div", { class: "fab-row-between", children: [
-                /* @__PURE__ */ u3(
-                  "button",
-                  {
-                    type: "button",
-                    class: "fab-btn fab-btn-sm",
-                    disabled: testingBot,
-                    onClick: handleTestSelectedBot,
-                    children: testingBot ? t3.testing : t3.testConnection
-                  }
-                ),
-                /* @__PURE__ */ u3(
-                  "button",
-                  {
-                    type: "button",
-                    class: "fab-btn fab-btn-danger fab-btn-sm",
-                    onClick: () => setConfirmDeleteId(selectedBot.config.id),
-                    children: t3.deleteBot
-                  }
-                )
-              ] })
-            ] }),
-            /* @__PURE__ */ u3("div", { class: "fab-card", children: [
               /* @__PURE__ */ u3("div", { class: "fab-card-header", children: [
                 /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.recentTasks }),
                 botTasks.length > 0 && /* @__PURE__ */ u3(
                   "button",
                   {
                     type: "button",
-                    class: "fab-btn fab-btn-sm",
+                    class: "fab-btn fab-btn-ghost fab-btn-sm",
                     onClick: async () => {
                       await requestWorker("history.clear", {
                         botId: selectedBot.config.id
@@ -2536,7 +2535,8 @@ function App() {
                   }
                 )
               ] }),
-              botTasks.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.noTasksYet }) : /* @__PURE__ */ u3("div", { children: botTasks.map((task) => /* @__PURE__ */ u3("div", { class: "fab-task-row", children: [
+              botTasks.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-empty-inline", children: t3.noTasksYet }) : /* @__PURE__ */ u3("div", { class: "fab-task-list", children: botTasks.map((task) => /* @__PURE__ */ u3("div", { class: "fab-task-row", children: [
+                /* @__PURE__ */ u3("span", { class: `fab-task-dot ${task.status}` }),
                 /* @__PURE__ */ u3("div", { class: "fab-task-main", children: [
                   /* @__PURE__ */ u3("div", { class: "fab-task-title", children: task.promptPreview }),
                   /* @__PURE__ */ u3(
@@ -2555,19 +2555,141 @@ function App() {
                     }
                   )
                 ] }),
-                /* @__PURE__ */ u3(
-                  "span",
-                  {
-                    class: `fab-badge ${task.status === "error" ? "fab-badge-danger" : task.status === "success" ? "fab-badge-primary" : ""}`,
-                    children: [
-                      task.status,
-                      " \xB7 ",
-                      (task.durationMs / 1e3).toFixed(1),
-                      "s"
-                    ]
-                  }
-                )
+                /* @__PURE__ */ u3("span", { class: "fab-badge", children: [
+                  task.status,
+                  " \xB7 ",
+                  (task.durationMs / 1e3).toFixed(1),
+                  "s"
+                ] })
               ] }, task.id)) })
+            ] }),
+            /* @__PURE__ */ u3("details", { class: "fab-details", children: [
+              /* @__PURE__ */ u3("summary", { class: "fab-details-summary", children: [
+                /* @__PURE__ */ u3("span", { class: "fab-details-chevron", "aria-hidden": "true" }),
+                /* @__PURE__ */ u3("span", { class: "fab-card-title", children: t3.credentialsSection })
+              ] }),
+              /* @__PURE__ */ u3("div", { class: "fab-details-body fab-stack", children: [
+                /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
+                  /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                    /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.botName }),
+                    /* @__PURE__ */ u3(
+                      "input",
+                      {
+                        class: "fab-input",
+                        value: draftName,
+                        onInput: (e3) => setDraftName(e3.currentTarget.value)
+                      }
+                    )
+                  ] }),
+                  /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                    /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.domain }),
+                    /* @__PURE__ */ u3(
+                      "select",
+                      {
+                        class: "fab-select",
+                        value: draftDomain,
+                        onChange: (e3) => setDraftDomain(e3.currentTarget.value),
+                        children: [
+                          /* @__PURE__ */ u3("option", { value: "feishu", children: t3.domainFeishu }),
+                          /* @__PURE__ */ u3("option", { value: "lark", children: t3.domainLark })
+                        ]
+                      }
+                    )
+                  ] })
+                ] }),
+                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                  /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.botDesc }),
+                  /* @__PURE__ */ u3(
+                    "input",
+                    {
+                      class: "fab-input",
+                      value: draftDesc,
+                      placeholder: t3.botDescPlaceholder,
+                      onInput: (e3) => setDraftDesc(e3.currentTarget.value)
+                    }
+                  )
+                ] }),
+                /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
+                  /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                    /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.appId }),
+                    /* @__PURE__ */ u3(
+                      "input",
+                      {
+                        class: "fab-input",
+                        value: draftAppId,
+                        onInput: (e3) => setDraftAppId(e3.currentTarget.value)
+                      }
+                    )
+                  ] }),
+                  /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                    /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.appSecret }),
+                    /* @__PURE__ */ u3(
+                      "input",
+                      {
+                        class: "fab-input",
+                        type: "password",
+                        value: draftAppSecret,
+                        placeholder: selectedBot.secrets.hasAppSecret ? `************ (${selectedBot.secrets.appSecretMasked})` : t3.appSecretPlaceholderNew,
+                        onInput: (e3) => setDraftAppSecret(e3.currentTarget.value)
+                      }
+                    )
+                  ] })
+                ] }),
+                /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
+                  /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                    /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.verificationToken }),
+                    /* @__PURE__ */ u3(
+                      "input",
+                      {
+                        class: "fab-input",
+                        type: "password",
+                        value: draftVerificationToken,
+                        placeholder: selectedBot.secrets.hasVerificationToken ? `************ (${selectedBot.secrets.verificationTokenMasked})` : t3.appSecretPlaceholderKeep,
+                        onInput: (e3) => setDraftVerificationToken(e3.currentTarget.value)
+                      }
+                    )
+                  ] }),
+                  /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                    /* @__PURE__ */ u3("label", { class: "fab-label-nowrap", children: t3.encryptKey }),
+                    /* @__PURE__ */ u3(
+                      "input",
+                      {
+                        class: "fab-input",
+                        type: "password",
+                        value: draftEncryptKey,
+                        placeholder: selectedBot.secrets.hasEncryptKey ? `************ (${selectedBot.secrets.encryptKeyMasked})` : t3.appSecretPlaceholderKeep,
+                        onInput: (e3) => setDraftEncryptKey(e3.currentTarget.value)
+                      }
+                    )
+                  ] })
+                ] }),
+                botTestResult && /* @__PURE__ */ u3("div", { class: `fab-alert ${botTestResult.ok ? "" : "fab-alert-danger"}`, children: botTestResult.ok ? `${t3.testSuccess}: ${botTestResult.botName ?? ""}` : `${t3.testFailed}: ${botTestResult.error ?? ""}` }),
+                /* @__PURE__ */ u3("div", { class: "fab-row-between", children: /* @__PURE__ */ u3(
+                  "button",
+                  {
+                    type: "button",
+                    class: "fab-btn fab-btn-sm",
+                    disabled: testingBot,
+                    onClick: handleTestSelectedBot,
+                    children: testingBot ? t3.testing : t3.testConnection
+                  }
+                ) })
+              ] })
+            ] }),
+            /* @__PURE__ */ u3("div", { class: "fab-danger-zone", children: [
+              /* @__PURE__ */ u3("div", { class: "fab-danger-text", children: [
+                /* @__PURE__ */ u3("div", { class: "fab-danger-title", children: t3.dangerZone }),
+                /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.deleteConfirmDesc })
+              ] }),
+              /* @__PURE__ */ u3(
+                "button",
+                {
+                  type: "button",
+                  class: "fab-btn fab-btn-danger fab-btn-sm",
+                  onClick: () => setConfirmDeleteId(selectedBot.config.id),
+                  children: t3.deleteBot
+                }
+              )
             ] })
           ] }),
           activeTab === "rules" && /* @__PURE__ */ u3(S, { children: [
@@ -2603,7 +2725,7 @@ function App() {
             ] })
           ] }),
           activeTab === "agent" && /* @__PURE__ */ u3(S, { children: [
-            /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-danger", children: t3.safetyRiskBanner }),
+            /* @__PURE__ */ u3("div", { class: "fab-alert fab-alert-warn", children: t3.safetyRiskBanner }),
             /* @__PURE__ */ u3("div", { class: "fab-card", children: [
               /* @__PURE__ */ u3("div", { class: "fab-card-header", children: [
                 /* @__PURE__ */ u3("h3", { class: "fab-card-title", children: t3.agentSection }),
@@ -2642,28 +2764,20 @@ function App() {
                 /* @__PURE__ */ u3("span", { class: "fab-hint", children: t3.environmentHint })
               ] }),
               /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.workspaceLabel }),
+                /* @__PURE__ */ u3("label", { class: "fab-label", for: "fab-bot-workspace", children: t3.workspaceLabel }),
                 envWorkspaces.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.noWorkspacesDetected }) : /* @__PURE__ */ u3(
-                  "select",
+                  WorkspaceSelect,
                   {
-                    class: "fab-select",
+                    id: "fab-bot-workspace",
+                    workspaces: envWorkspaces,
                     value: draftWorkspaceId,
-                    onChange: (e3) => {
-                      const id = e3.currentTarget.value;
+                    t: t3,
+                    onChange: (id) => {
                       setDraftWorkspaceId(id);
                       if (id) setDraftAgentId("");
                       const ws = envWorkspaces.find((w3) => w3.id === id);
                       setDraftCwd(ws?.path ?? "");
-                    },
-                    children: [
-                      /* @__PURE__ */ u3("option", { value: "", children: t3.followActiveWorkspace }),
-                      envWorkspaces.map((ws) => /* @__PURE__ */ u3("option", { value: ws.id, children: [
-                        ws.project ? `${ws.project} / ` : "",
-                        ws.name,
-                        ws.branch ? ` (${ws.branch})` : "",
-                        ws.isActive ? ` \xB7 ${t3.workspaceActive}` : ""
-                      ] }, ws.id))
-                    ]
+                    }
                   }
                 ),
                 draftWorkspaceId && selectedWorkspace ? /* @__PURE__ */ u3("div", { class: "fab-hint", style: "margin-top: 6px;", children: [
@@ -2738,22 +2852,34 @@ function App() {
                 /* @__PURE__ */ u3("span", { children: selectedAgentInfo.capabilities.supportsReadOnly ? `${t3.agentReadOnlySupported} (${selectedAgentInfo.capabilities.readOnlyMechanism ?? ""})` : t3.agentReadOnlyUnsupported }),
                 selectedAgentInfo.capabilities.limitationNote && /* @__PURE__ */ u3("div", { class: "fab-hint", style: "margin-top: 4px;", children: selectedAgentInfo.capabilities.limitationNote })
               ] }),
-              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.safetySection }),
-                /* @__PURE__ */ u3(
-                  "select",
-                  {
-                    class: "fab-select",
-                    value: draftSafetyMode,
-                    onChange: (e3) => setDraftSafetyMode(e3.currentTarget.value),
-                    children: [
-                      /* @__PURE__ */ u3("option", { value: "confirm", children: t3.safetyConfirm }),
-                      /* @__PURE__ */ u3("option", { value: "read-only", children: t3.safetyReadOnly }),
-                      /* @__PURE__ */ u3("option", { value: "full", children: t3.safetyFull })
-                    ]
-                  }
-                ),
-                /* @__PURE__ */ u3("span", { class: "fab-hint", children: draftSafetyMode === "confirm" ? t3.safetyConfirmDesc : draftSafetyMode === "read-only" ? t3.safetyReadOnlyDesc : t3.safetyFullDesc })
+              /* @__PURE__ */ u3("fieldset", { class: "fab-field fab-safety-field", children: [
+                /* @__PURE__ */ u3("legend", { class: "fab-label", children: t3.safetySection }),
+                /* @__PURE__ */ u3("div", { class: "fab-choice-grid fab-choice-grid-3", children: [
+                  ["confirm", t3.safetyConfirm, t3.safetyConfirmDesc],
+                  ["read-only", t3.safetyReadOnly, t3.safetyReadOnlyDesc],
+                  ["full", t3.safetyFull, t3.safetyFullDesc]
+                ].map(([mode, label, desc]) => /* @__PURE__ */ u3("label", { class: "fab-safety-option", children: [
+                  /* @__PURE__ */ u3(
+                    "input",
+                    {
+                      class: "fab-sr-only",
+                      type: "radio",
+                      name: "fab-safety-mode",
+                      value: mode,
+                      checked: draftSafetyMode === mode,
+                      "aria-labelledby": `fab-safety-title-${mode}`,
+                      "aria-describedby": `fab-safety-desc-${mode}`,
+                      onChange: () => setDraftSafetyMode(mode)
+                    }
+                  ),
+                  /* @__PURE__ */ u3("span", { class: `fab-choice-card ${mode === "full" ? "is-risky" : ""}`, children: [
+                    /* @__PURE__ */ u3("span", { class: "fab-choice-heading", children: [
+                      /* @__PURE__ */ u3("span", { class: "fab-choice-title", id: `fab-safety-title-${mode}`, children: label }),
+                      /* @__PURE__ */ u3("span", { class: "fab-choice-check", "aria-hidden": "true", children: /* @__PURE__ */ u3(CheckStrokeIcon, {}) })
+                    ] }),
+                    /* @__PURE__ */ u3("span", { class: "fab-choice-desc", id: `fab-safety-desc-${mode}`, children: desc })
+                  ] })
+                ] }, mode)) })
               ] })
             ] }),
             /* @__PURE__ */ u3("div", { class: "fab-card", children: [
@@ -2787,69 +2913,77 @@ function App() {
                   }
                 )
               ] }),
-              /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.allowUsers }),
-                  /* @__PURE__ */ u3(
-                    "textarea",
-                    {
-                      class: "fab-textarea",
-                      style: "min-height: 64px;",
-                      value: draftAllowUsers,
-                      onInput: (e3) => setDraftAllowUsers(e3.currentTarget.value)
-                    }
-                  )
+              /* @__PURE__ */ u3("details", { class: "fab-details fab-details-flat", children: [
+                /* @__PURE__ */ u3("summary", { class: "fab-details-summary", children: [
+                  /* @__PURE__ */ u3("span", { class: "fab-details-chevron", "aria-hidden": "true" }),
+                  /* @__PURE__ */ u3("span", { class: "fab-label", children: t3.listsSection })
                 ] }),
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.allowChats }),
-                  /* @__PURE__ */ u3(
-                    "textarea",
-                    {
-                      class: "fab-textarea",
-                      style: "min-height: 64px;",
-                      value: draftAllowChats,
-                      onInput: (e3) => setDraftAllowChats(e3.currentTarget.value)
-                    }
-                  )
+                /* @__PURE__ */ u3("div", { class: "fab-details-body fab-stack", children: [
+                  /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
+                    /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                      /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.allowUsers }),
+                      /* @__PURE__ */ u3(
+                        "textarea",
+                        {
+                          class: "fab-textarea",
+                          style: "min-height: 64px;",
+                          value: draftAllowUsers,
+                          onInput: (e3) => setDraftAllowUsers(e3.currentTarget.value)
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                      /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.allowChats }),
+                      /* @__PURE__ */ u3(
+                        "textarea",
+                        {
+                          class: "fab-textarea",
+                          style: "min-height: 64px;",
+                          value: draftAllowChats,
+                          onInput: (e3) => setDraftAllowChats(e3.currentTarget.value)
+                        }
+                      )
+                    ] })
+                  ] }),
+                  /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
+                    /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                      /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.denyUsers }),
+                      /* @__PURE__ */ u3(
+                        "textarea",
+                        {
+                          class: "fab-textarea",
+                          style: "min-height: 54px;",
+                          value: draftDenyUsers,
+                          onInput: (e3) => setDraftDenyUsers(e3.currentTarget.value)
+                        }
+                      )
+                    ] }),
+                    /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                      /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.denyChats }),
+                      /* @__PURE__ */ u3(
+                        "textarea",
+                        {
+                          class: "fab-textarea",
+                          style: "min-height: 54px;",
+                          value: draftDenyChats,
+                          onInput: (e3) => setDraftDenyChats(e3.currentTarget.value)
+                        }
+                      )
+                    ] })
+                  ] }),
+                  /* @__PURE__ */ u3("div", { class: "fab-field", children: [
+                    /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.adminUsers }),
+                    /* @__PURE__ */ u3(
+                      "textarea",
+                      {
+                        class: "fab-textarea",
+                        style: "min-height: 50px;",
+                        value: draftAdminUsers,
+                        onInput: (e3) => setDraftAdminUsers(e3.currentTarget.value)
+                      }
+                    )
+                  ] })
                 ] })
-              ] }),
-              /* @__PURE__ */ u3("div", { class: "fab-field-row", children: [
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.denyUsers }),
-                  /* @__PURE__ */ u3(
-                    "textarea",
-                    {
-                      class: "fab-textarea",
-                      style: "min-height: 54px;",
-                      value: draftDenyUsers,
-                      onInput: (e3) => setDraftDenyUsers(e3.currentTarget.value)
-                    }
-                  )
-                ] }),
-                /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                  /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.denyChats }),
-                  /* @__PURE__ */ u3(
-                    "textarea",
-                    {
-                      class: "fab-textarea",
-                      style: "min-height: 54px;",
-                      value: draftDenyChats,
-                      onInput: (e3) => setDraftDenyChats(e3.currentTarget.value)
-                    }
-                  )
-                ] })
-              ] }),
-              /* @__PURE__ */ u3("div", { class: "fab-field", children: [
-                /* @__PURE__ */ u3("label", { class: "fab-label", children: t3.adminUsers }),
-                /* @__PURE__ */ u3(
-                  "textarea",
-                  {
-                    class: "fab-textarea",
-                    style: "min-height: 50px;",
-                    value: draftAdminUsers,
-                    onInput: (e3) => setDraftAdminUsers(e3.currentTarget.value)
-                  }
-                )
               ] })
             ] }),
             /* @__PURE__ */ u3("div", { class: "fab-card", children: [
@@ -3016,7 +3150,7 @@ function App() {
                 children: [
                   /* @__PURE__ */ u3("div", { class: "fab-row-between", children: [
                     /* @__PURE__ */ u3("div", { class: "fab-scroll-row", style: "min-width: 0;", children: [
-                      /* @__PURE__ */ u3("span", { class: chatTypeBadgeClass(sess.chatType), children: chatTypeLabel(sess.chatType, t3) }),
+                      /* @__PURE__ */ u3("span", { class: "fab-badge", children: chatTypeLabel(sess.chatType, t3) }),
                       /* @__PURE__ */ u3("strong", { class: "fab-session-id", title: sess.sessionKey, children: sessionPrimaryTitle(sess) }),
                       /* @__PURE__ */ u3("span", { class: "fab-badge", children: [
                         Math.floor(sess.turns.length / 2),
@@ -3024,16 +3158,16 @@ function App() {
                         t3.turnsCount
                       ] }),
                       sess.paused && /* @__PURE__ */ u3("span", { class: "fab-badge fab-badge-danger", children: t3.sessionPaused }),
-                      sess.orcaSessionId && /* @__PURE__ */ u3("span", { class: "fab-badge fab-badge-primary", children: [
+                      sess.orcaSessionId && /* @__PURE__ */ u3("span", { class: "fab-badge", children: [
                         "Orca: ",
                         sess.orcaSessionId.slice(0, 8)
                       ] }),
-                      sess.agentIdOverride && /* @__PURE__ */ u3("span", { class: "fab-badge fab-badge-primary", children: [
+                      sess.agentIdOverride && /* @__PURE__ */ u3("span", { class: "fab-badge", children: [
                         t3.sessionAgentOverride,
                         ": ",
                         sess.agentIdOverride
                       ] }),
-                      sess.modelOverride && /* @__PURE__ */ u3("span", { class: "fab-badge fab-badge-primary", children: [
+                      sess.modelOverride && /* @__PURE__ */ u3("span", { class: "fab-badge", children: [
                         "Model: ",
                         sess.modelOverride
                       ] })
@@ -3117,7 +3251,7 @@ function App() {
             /* @__PURE__ */ u3("div", { class: "fab-log-box", ref: logBoxRef, children: filteredLogs.length === 0 ? /* @__PURE__ */ u3("div", { class: "fab-hint", children: t3.logsEmpty }) : filteredLogs.map((entry) => /* @__PURE__ */ u3(
               "div",
               {
-                class: `fab-log-line ${entry.level === "error" ? "fab-log-level-error" : ""}`,
+                class: `fab-log-line fab-log-level-${entry.level}`,
                 children: [
                   /* @__PURE__ */ u3("span", { class: "fab-log-time", children: new Date(entry.timestamp).toLocaleTimeString() }),
                   /* @__PURE__ */ u3("span", { children: [
@@ -3132,6 +3266,36 @@ function App() {
               },
               entry.id
             )) })
+          ] })
+        ] }),
+        isDirty && /* @__PURE__ */ u3("div", { class: "fab-savebar", children: [
+          /* @__PURE__ */ u3("span", { class: "fab-savebar-text", role: "status", children: saving ? t3.saving : t3.unsavedChanges }),
+          /* @__PURE__ */ u3("div", { class: "fab-savebar-actions", children: [
+            /* @__PURE__ */ u3(
+              "button",
+              {
+                type: "button",
+                class: "fab-btn fab-btn-ghost fab-btn-sm",
+                disabled: saving,
+                onClick: handleDiscard,
+                children: t3.discard
+              }
+            ),
+            /* @__PURE__ */ u3(
+              "button",
+              {
+                type: "button",
+                class: "fab-btn fab-btn-primary fab-btn-sm",
+                disabled: saving,
+                "aria-keyshortcuts": saveKey === "\u2318S" ? "Meta+S" : "Control+S",
+                onClick: handleSaveBot,
+                children: [
+                  /* @__PURE__ */ u3(CheckStrokeIcon, { size: 14 }),
+                  t3.save,
+                  /* @__PURE__ */ u3("kbd", { class: "fab-kbd", "aria-hidden": "true", children: saveKey })
+                ]
+              }
+            )
           ] })
         ] })
       ] })
@@ -3149,6 +3313,40 @@ function App() {
         onClose: () => setShowWizard(false),
         onTest: (input) => requestWorker("bots.testConnection", input),
         onCreate: handleCreateBot
+      }
+    ),
+    pendingBotId && /* @__PURE__ */ u3(
+      "dialog",
+      {
+        ref: discardDialogRef,
+        class: "fab-modal fab-discard-dialog",
+        "aria-labelledby": "fab-discard-title",
+        "aria-describedby": "fab-discard-desc",
+        onCancel: (e3) => {
+          e3.preventDefault();
+          closeDiscardDialog();
+        },
+        children: [
+          /* @__PURE__ */ u3("strong", { id: "fab-discard-title", children: t3.switchBotTitle }),
+          /* @__PURE__ */ u3("div", { class: "fab-hint", id: "fab-discard-desc", children: t3.switchBotDesc }),
+          /* @__PURE__ */ u3("div", { class: "fab-row-end", children: [
+            /* @__PURE__ */ u3("button", { type: "button", class: "fab-btn", onClick: closeDiscardDialog, children: t3.cancel }),
+            /* @__PURE__ */ u3(
+              "button",
+              {
+                type: "button",
+                class: "fab-btn fab-btn-danger",
+                onClick: () => {
+                  if (snapshot?.bots.some((bot) => bot.config.id === pendingBotId)) {
+                    setSelectedBotId(pendingBotId);
+                  }
+                  closeDiscardDialog();
+                },
+                children: t3.discardAndSwitch
+              }
+            )
+          ] })
+        ]
       }
     ),
     confirmDeleteId && /* @__PURE__ */ u3("div", { class: "fab-modal-backdrop", role: "dialog", "aria-modal": "true", children: /* @__PURE__ */ u3("div", { class: "fab-modal", style: "max-width: 380px;", children: [
