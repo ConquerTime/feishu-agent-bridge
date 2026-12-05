@@ -2,6 +2,15 @@
 
 All notable changes to **Feishu Agent Bridge** will be documented in this file.
 
+## [0.3.5] - 2026-12-05
+
+### Added
+- Set how many recent Feishu messages to fetch per bot in Developer Features (1–50, default 50).
+
+### Fixed
+- Use a single `[Recent Chat Context]` section for recent group and topic messages instead of fetching and injecting topic history twice.
+- Linux: detect the `orca-ide` launcher from `PATH`, the Arch package's bundled CLI, or Orca's per-user shim, without invoking the GNOME screen reader (#4).
+
 ## [0.3.4] - 2026-12-05
 
 ### Changed

@@ -1,4 +1,5 @@
 import {
+  MAX_CHAT_CONTEXT_MESSAGE_LIMIT,
   MAX_TASK_TIMEOUT_SEC,
   MIN_TASK_TIMEOUT_SEC,
   type BotCreateInput,
@@ -112,6 +113,16 @@ function parseNumberRange(
   return rounded
 }
 
+function parseChatContextMessageLimit(value: unknown): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_CHAT_CONTEXT_MESSAGE_LIMIT) {
+    throw new ValidationError(
+      `Field "chatContextMessageLimit" must be a whole number between 1 and ${MAX_CHAT_CONTEXT_MESSAGE_LIMIT}.`
+    )
+  }
+  return value
+}
+
 function parsePartialTriggers(val: unknown): Partial<BotTriggerRules> | undefined {
   if (val === undefined) return undefined
   if (!isRecord(val)) {
@@ -181,6 +192,7 @@ export function validateBotCreateInput(raw: unknown): BotCreateInput {
     reactionEnabled: parseBoolean(raw.reactionEnabled, 'reactionEnabled'),
     proactiveAlerts: parseBoolean(raw.proactiveAlerts, 'proactiveAlerts'),
     autoFetchThreadContext: parseBoolean(raw.autoFetchThreadContext, 'autoFetchThreadContext'),
+    chatContextMessageLimit: parseChatContextMessageLimit(raw.chatContextMessageLimit),
     autoArtifactOnLongReply: parseBoolean(raw.autoArtifactOnLongReply, 'autoArtifactOnLongReply'),
     replyStyle: parseReplyStyle(raw.replyStyle),
     safetyMode: parseSafetyMode(raw.safetyMode),
@@ -237,6 +249,9 @@ export function validateBotUpdateInput(raw: unknown): BotUpdateInput {
   }
   if (raw.autoFetchThreadContext !== undefined) {
     out.autoFetchThreadContext = parseBoolean(raw.autoFetchThreadContext, 'autoFetchThreadContext')
+  }
+  if (raw.chatContextMessageLimit !== undefined) {
+    out.chatContextMessageLimit = parseChatContextMessageLimit(raw.chatContextMessageLimit)
   }
   if (raw.autoArtifactOnLongReply !== undefined) {
     out.autoArtifactOnLongReply = parseBoolean(raw.autoArtifactOnLongReply, 'autoArtifactOnLongReply')

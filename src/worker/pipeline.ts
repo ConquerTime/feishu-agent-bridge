@@ -25,9 +25,8 @@ import {
 } from './feishu/cardBuilder'
 import { fetchRecentChatContext } from './feishu/contextFetcher'
 import { extractAiFollowUps, pushFeishuFollowUps } from './feishu/followUp'
-import type { ParsedFeishuMessage, TopicContextAnchor } from './feishu/messageParser'
+import type { ParsedFeishuMessage } from './feishu/messageParser'
 import { enrichIncomingMessage } from './feishu/multimodal'
-import { prependTopicContext, readTopicContext } from './feishu/topicContext'
 import {
   extractAndUploadAgentMedia,
   type UploadedReplyImage
@@ -44,7 +43,6 @@ interface PendingConfirmation {
   chatId: string
   chatType: FeishuChatType
   threadId?: string
-  topicContext?: TopicContextAnchor
   replyToMessageId: string
   senderOpenId: string
   sessionKey: string
@@ -55,6 +53,7 @@ interface PendingConfirmation {
   workspaceName?: string
   cwd: string
   prompt: string
+  recentChatContext?: string
   voiceTranscript?: string
   mergedCount?: number
   hasImages?: boolean
@@ -298,18 +297,15 @@ export class MessagePipeline {
       return
     }
 
-    let finalPrompt = promptText
+    let recentChatContext: string | undefined
     if (bot.autoFetchThreadContext !== false && msg.chatType !== 'p2p') {
-      const recentContext = await fetchRecentChatContext({
+      recentChatContext = await fetchRecentChatContext({
         client,
         chatId: msg.chatId,
         threadId: msg.threadId,
         currentMessageId: msg.messageId,
-        limit: 10
+        limit: bot.chatContextMessageLimit
       })
-      if (recentContext) {
-        finalPrompt = `${recentContext}\n\n${promptText}`
-      }
     }
 
     await this.dispatchPrompt({
@@ -318,11 +314,11 @@ export class MessagePipeline {
       chatId: msg.chatId,
       chatType: msg.chatType,
       threadId: msg.threadId,
-      topicContext: msg.mentionedBot ? msg.topicContext : undefined,
       replyToMessageId: msg.messageId,
       senderOpenId: msg.senderOpenId,
       sessionKey,
-      prompt: finalPrompt,
+      prompt: promptText,
+      recentChatContext,
       voiceTranscript: enriched.voiceTranscript,
       mergedCount: enriched.mergedCount,
       hasImages: enriched.downloadedImages.length > 0,
@@ -336,11 +332,11 @@ export class MessagePipeline {
     chatId: string
     chatType: FeishuChatType
     threadId?: string
-    topicContext?: TopicContextAnchor
     replyToMessageId?: string
     senderOpenId: string
     sessionKey: string
     prompt: string
+    recentChatContext?: string
     voiceTranscript?: string
     mergedCount?: number
     hasImages?: boolean
@@ -424,7 +420,6 @@ export class MessagePipeline {
         chatId: params.chatId,
         chatType: params.chatType,
         threadId: params.threadId,
-        topicContext: params.topicContext,
         replyToMessageId: params.replyToMessageId,
         senderOpenId: params.senderOpenId,
         sessionKey,
@@ -436,6 +431,7 @@ export class MessagePipeline {
         workspaceName: matchedWs?.name,
         cwd,
         prompt: params.prompt,
+        recentChatContext: params.recentChatContext,
         voiceTranscript: params.voiceTranscript,
         mergedCount: params.mergedCount,
         hasImages: params.hasImages,
@@ -450,7 +446,6 @@ export class MessagePipeline {
       chatId: params.chatId,
       chatType: params.chatType,
       threadId: params.threadId,
-      topicContext: params.topicContext,
       replyToMessageId: params.replyToMessageId,
       senderOpenId: params.senderOpenId,
       sessionKey,
@@ -461,6 +456,7 @@ export class MessagePipeline {
       workspaceName: matchedWs?.name,
       cwd,
       prompt: params.prompt,
+      recentChatContext: params.recentChatContext,
       voiceTranscript: params.voiceTranscript,
       mergedCount: params.mergedCount,
       hasImages: params.hasImages,
@@ -768,7 +764,6 @@ export class MessagePipeline {
     chatId: string
     chatType: FeishuChatType
     threadId?: string
-    topicContext?: TopicContextAnchor
     replyToMessageId: string
     senderOpenId: string
     sessionKey: string
@@ -780,6 +775,7 @@ export class MessagePipeline {
     workspaceName?: string
     cwd: string
     prompt: string
+    recentChatContext?: string
     voiceTranscript?: string
     mergedCount?: number
     hasImages?: boolean
@@ -797,7 +793,6 @@ export class MessagePipeline {
       chatId: params.chatId,
       chatType: params.chatType,
       threadId: params.threadId,
-      topicContext: params.topicContext,
       replyToMessageId: params.replyToMessageId,
       senderOpenId: params.senderOpenId,
       sessionKey: params.sessionKey,
@@ -808,6 +803,7 @@ export class MessagePipeline {
       workspaceName: params.workspaceName,
       cwd: params.cwd,
       prompt: params.prompt,
+      recentChatContext: params.recentChatContext,
       voiceTranscript: params.voiceTranscript,
       mergedCount: params.mergedCount,
       hasImages: params.hasImages,
@@ -1065,7 +1061,6 @@ export class MessagePipeline {
       chatId: pending.chatId,
       chatType: pending.chatType,
       threadId: pending.threadId,
-      topicContext: pending.topicContext,
       replyToMessageId: pending.replyToMessageId,
       senderOpenId: pending.senderOpenId,
       sessionKey: pending.sessionKey,
@@ -1076,6 +1071,7 @@ export class MessagePipeline {
       workspaceName: pending.workspaceName,
       cwd: pending.cwd,
       prompt: pending.prompt,
+      recentChatContext: pending.recentChatContext,
       voiceTranscript: pending.voiceTranscript,
       mergedCount: pending.mergedCount,
       hasImages: pending.hasImages,
@@ -1118,7 +1114,6 @@ export class MessagePipeline {
     chatId: string
     chatType: FeishuChatType
     threadId?: string
-    topicContext?: TopicContextAnchor
     replyToMessageId?: string
     senderOpenId: string
     sessionKey: string
@@ -1129,6 +1124,7 @@ export class MessagePipeline {
     workspaceName?: string
     cwd: string
     prompt: string
+    recentChatContext?: string
     voiceTranscript?: string
     mergedCount?: number
     hasImages?: boolean
@@ -1241,28 +1237,10 @@ export class MessagePipeline {
         : undefined
 
       const modelLabel = params.model ? ` (${params.model})` : ''
-
-      let agentPrompt = params.prompt
-      if (params.topicContext) {
-        const history = await readTopicContext({
-          api: params.client.im.v1.message,
-          anchor: params.topicContext,
-          chatId: params.chatId,
-          botIds: [params.bot.appId, params.bot.botOpenId],
-          signal: controller.signal
-        })
-        if (history.warning) {
-          void sendTextReply(params.client, {
-            chatId: params.chatId,
-            replyToMessageId: params.replyToMessageId,
-            replyInThread,
-            text: history.warning
-          }).catch(() => {
-            this.logs.warn('pipeline', 'Could not send Feishu topic context warning', params.bot.id)
-          })
-        }
-        agentPrompt = prependTopicContext(agentPrompt, history)
-      }
+      // Keep fetched chat history out of the confirmation preview and the saved user turn.
+      const agentPrompt = params.recentChatContext
+        ? `${params.recentChatContext}\n\n${params.prompt}`
+        : params.prompt
 
       // Execute exclusively via Orca Workspace Session (zero raw CLI fallback)
       const result = await adapter.run(

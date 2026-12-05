@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../shared/protocol'
 import {
+  DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT,
   DEFAULT_TASK_TIMEOUT_SEC,
+  MAX_CHAT_CONTEXT_MESSAGE_LIMIT,
   MAX_TASK_TIMEOUT_SEC,
   MIN_TASK_TIMEOUT_SEC,
   type BotConfig,
@@ -138,6 +140,9 @@ export function App() {
   const [draftMaxHistoryTurns, setDraftMaxHistoryTurns] = useState(10)
   const [draftProactiveAlerts, setDraftProactiveAlerts] = useState(true)
   const [draftAutoFetchThreadContext, setDraftAutoFetchThreadContext] = useState(true)
+  const [draftChatContextMessageLimit, setDraftChatContextMessageLimit] = useState(
+    String(DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT)
+  )
   const [draftAutoArtifactOnLongReply, setDraftAutoArtifactOnLongReply] = useState(true)
 
   const [saving, setSaving] = useState(false)
@@ -195,6 +200,7 @@ export function App() {
     setDraftMaxHistoryTurns(c.maxHistoryTurns)
     setDraftProactiveAlerts(c.proactiveAlerts ?? true)
     setDraftAutoFetchThreadContext(c.autoFetchThreadContext ?? true)
+    setDraftChatContextMessageLimit(String(c.chatContextMessageLimit ?? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT))
     setDraftAutoArtifactOnLongReply(c.autoArtifactOnLongReply ?? true)
     setBotTestResult(null)
     setSaveError('')
@@ -235,6 +241,7 @@ export function App() {
       draftMaxHistoryTurns !== c.maxHistoryTurns ||
       draftProactiveAlerts !== (c.proactiveAlerts ?? true) ||
       draftAutoFetchThreadContext !== (c.autoFetchThreadContext ?? true) ||
+      draftChatContextMessageLimit !== String(c.chatContextMessageLimit ?? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT) ||
       draftAutoArtifactOnLongReply !== (c.autoArtifactOnLongReply ?? true)
     )
   }, [
@@ -270,6 +277,7 @@ export function App() {
     draftMaxHistoryTurns,
     draftProactiveAlerts,
     draftAutoFetchThreadContext,
+    draftChatContextMessageLimit,
     draftAutoArtifactOnLongReply
   ])
 
@@ -437,6 +445,17 @@ export function App() {
       setSaveError(t.errRequired)
       return
     }
+    const chatContextMessageLimit = draftChatContextMessageLimit === ''
+      ? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT
+      : Number(draftChatContextMessageLimit)
+    if (
+      !Number.isInteger(chatContextMessageLimit) ||
+      chatContextMessageLimit < 1 ||
+      chatContextMessageLimit > MAX_CHAT_CONTEXT_MESSAGE_LIMIT
+    ) {
+      setSaveError(t.chatContextMessageLimitError)
+      return
+    }
     setSaveError('')
     setSaving(true)
     try {
@@ -478,6 +497,7 @@ export function App() {
         maxHistoryTurns: Math.min(50, Math.max(1, Number(draftMaxHistoryTurns) || 10)),
         proactiveAlerts: draftProactiveAlerts,
         autoFetchThreadContext: draftAutoFetchThreadContext,
+        chatContextMessageLimit,
         autoArtifactOnLongReply: draftAutoArtifactOnLongReply
       }
       const { bot } = await requestWorker('bots.update', payload)
@@ -1485,12 +1505,26 @@ export function App() {
                           label={t.proactiveAlerts}
                           hint={t.proactiveAlertsHint}
                         />
-                        <CheckboxRow
-                          checked={draftAutoFetchThreadContext}
-                          onChange={setDraftAutoFetchThreadContext}
-                          label={t.autoFetchThreadContext}
-                          hint={t.autoFetchThreadContextHint}
-                        />
+                        <div class="fab-chat-context-row">
+                          <CheckboxRow
+                            checked={draftAutoFetchThreadContext}
+                            onChange={setDraftAutoFetchThreadContext}
+                            label={t.autoFetchThreadContext}
+                            hint={t.autoFetchThreadContextHint}
+                          />
+                          <input
+                            class="fab-input fab-chat-context-limit"
+                            type="number"
+                            min={1}
+                            max={MAX_CHAT_CONTEXT_MESSAGE_LIMIT}
+                            step={1}
+                            aria-label={t.chatContextMessageLimit}
+                            title={t.chatContextMessageLimit}
+                            placeholder={String(DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT)}
+                            value={draftChatContextMessageLimit}
+                            onInput={(e) => setDraftChatContextMessageLimit(e.currentTarget.value)}
+                          />
+                        </div>
                         <CheckboxRow
                           checked={draftAutoArtifactOnLongReply}
                           onChange={setDraftAutoArtifactOnLongReply}

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
 import { deliverChatMail } from './orcaChatRelay'
 import type { FeishuChatType, OrcaEnvironmentOption, SafetyMode, WorkspaceOption } from '../../shared/types'
 import { findBinary, spawnCli } from './cliRunner'
@@ -84,6 +86,16 @@ export async function resolveOrcaBinary(): Promise<string | null> {
   if (fromEnv) {
     const found = await findBinary(fromEnv)
     if (found) return found
+  }
+  if (process.platform === 'linux') {
+    const configHome = process.env.XDG_CONFIG_HOME
+    const configDir = configHome && isAbsolute(configHome)
+      ? configHome
+      : join(homedir(), '.config')
+    // Bare `orca` on Linux can launch GNOME's screen reader instead of Orca IDE.
+    return (await findBinary('orca-ide'))
+      ?? (await findBinary('/opt/stably-orca/resources/bin/orca-ide'))
+      ?? findBinary(join(configDir, 'orca', 'linux-orca-cli-shim', 'orca'))
   }
   return findBinary('orca')
 }

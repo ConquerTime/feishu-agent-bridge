@@ -878,8 +878,25 @@ code {
   overflow: hidden;
 }
 
-.fab-setting-list .fab-checkbox-row + .fab-checkbox-row {
+.fab-setting-list > * + * {
   border-top: 1px solid var(--fab-line);
+}
+
+.fab-chat-context-row {
+  display: flex;
+  align-items: center;
+}
+
+.fab-chat-context-row .fab-checkbox-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.fab-input.fab-chat-context-limit {
+  flex: 0 0 auto;
+  width: 66px;
+  margin-inline-end: 14px;
+  padding-inline: 8px;
 }
 
 .fab-checkbox-row {

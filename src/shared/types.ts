@@ -71,6 +71,8 @@ export interface BotConfig {
   proactiveAlerts: boolean
   /** Automatically fetch recent group/topic messages as context on @mention. */
   autoFetchThreadContext: boolean
+  /** Maximum messages requested for recent chat context; omitted in older configs. */
+  chatContextMessageLimit?: number
   /** Automatically publish long replies as an Orca Artifact link. */
   autoArtifactOnLongReply: boolean
   replyStyle: ReplyStyle
@@ -141,6 +143,7 @@ export interface BotCreateInput {
   reactionEnabled?: boolean
   proactiveAlerts?: boolean
   autoFetchThreadContext?: boolean
+  chatContextMessageLimit?: number
   autoArtifactOnLongReply?: boolean
   replyStyle?: ReplyStyle
   safetyMode?: SafetyMode
@@ -174,6 +177,7 @@ export interface BotUpdateInput {
   reactionEnabled?: boolean
   proactiveAlerts?: boolean
   autoFetchThreadContext?: boolean
+  chatContextMessageLimit?: number
   autoArtifactOnLongReply?: boolean
   replyStyle?: ReplyStyle
   safetyMode?: SafetyMode
@@ -376,6 +380,8 @@ export interface BridgeSnapshot {
 export const DEFAULT_TASK_TIMEOUT_SEC = 600
 export const MIN_TASK_TIMEOUT_SEC = 10
 export const MAX_TASK_TIMEOUT_SEC = 3600
+export const DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT = 50
+export const MAX_CHAT_CONTEXT_MESSAGE_LIMIT = 50
 
 export const DEFAULT_TRIGGER_RULES: BotTriggerRules = {
   replyAllP2P: true,

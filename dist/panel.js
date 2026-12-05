@@ -453,6 +453,8 @@ __name(D2, "D");
 var DEFAULT_TASK_TIMEOUT_SEC = 600;
 var MIN_TASK_TIMEOUT_SEC = 10;
 var MAX_TASK_TIMEOUT_SEC = 3600;
+var DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT = 50;
+var MAX_CHAT_CONTEXT_MESSAGE_LIMIT = 50;
 var DEFAULT_SYSTEM_PROMPT_ZH = `\u4F60\u662F\u4E00\u540D\u901A\u8FC7\u98DE\u4E66\u4E0E\u7528\u6237\u534F\u4F5C\u7684\u5168\u80FD\u667A\u80FD\u52A9\u624B\u3002
 
 ## \u56DE\u590D\u4E0E\u884C\u4E8B\u51C6\u5219
@@ -628,7 +630,9 @@ var zh = {
   proactiveAlerts: "Orca \u72B6\u6001\u4E3B\u52A8\u63A8\u9001\uFF08\u5B8C\u6210 / \u963B\u585E\u7B49\u5F85\u63D0\u9192\uFF09",
   proactiveAlertsHint: "\u5F53\u7ED1\u5B9A\u4F1A\u8BDD\u4E2D\u7684 Orca Agent \u5B8C\u6210\u4EFB\u52A1\u6216\u963B\u585E\u7B49\u5F85\u8F93\u5165\u65F6\uFF0C\u4E3B\u52A8\u5728\u98DE\u4E66\u63A8\u9001\u63D0\u9192\u5361\u7247\u3002",
   autoFetchThreadContext: "\u7FA4\u804A / \u8BDD\u9898 @ \u65F6\u81EA\u52A8\u62C9\u53D6\u6700\u8FD1\u4E0A\u4E0B\u6587",
-  autoFetchThreadContextHint: "\u5728\u7FA4\u804A\u6216\u8BDD\u9898\u4E2D\u88AB @ \u65F6\uFF0C\u81EA\u52A8\u9644\u5E26\u6700\u8FD1\u6570\u6761\u804A\u5929\u8BB0\u5F55\u4F5C\u4E3A\u4E0A\u4E0B\u6587\uFF08\u9700\u98DE\u4E66\u6D88\u606F\u5217\u8868\u6743\u9650\uFF09\u3002",
+  autoFetchThreadContextHint: "\u62C9\u53D6\u6761\u6570\u53EF\u8C03\uFF081\u201350\uFF09\uFF0C\u9700\u98DE\u4E66\u6D88\u606F\u5217\u8868\u6743\u9650\u3002",
+  chatContextMessageLimit: "\u6700\u8FD1\u4E0A\u4E0B\u6587\u62C9\u53D6\u6761\u6570",
+  chatContextMessageLimitError: "\u6700\u8FD1\u4E0A\u4E0B\u6587\u62C9\u53D6\u6761\u6570\u5FC5\u987B\u662F 1\u201350 \u7684\u6574\u6570\u3002",
   autoArtifactOnLongReply: "\u957F\u56DE\u590D\u81EA\u52A8\u751F\u6210 Orca Artifact \u94FE\u63A5",
   autoArtifactOnLongReplyHint: "\u5F53\u56DE\u590D\u5185\u5BB9\u8FC7\u957F\u65F6\uFF0C\u81EA\u52A8\u53D1\u5E03\u4E3A Orca Artifact \u5E76\u5728\u98DE\u4E66\u4E2D\u9644\u5E26\u5B8C\u6574\u62A5\u544A\u94FE\u63A5\u3002",
   sessionsEmpty: "\u6682\u65E0\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u8BB0\u5F55\u3002\u652F\u6301\u6587\u5B57\u3001\u62CD\u56FE\u622A\u56FE\u3001\u8BED\u97F3\u4E0E\u5408\u5E76\u8F6C\u53D1\uFF0C\u81EA\u52A8\u6309\u300C\u79C1\u804A / \u7FA4\u804A / \u7FA4\u804A\u8BDD\u9898\u300D\u9694\u79BB\uFF08\u98DE\u4E66\u6307\u4EE4\uFF1A/new \xB7 /stop \xB7 /start\uFF09\u3002",
@@ -830,7 +834,9 @@ var en = {
   proactiveAlerts: "Proactive Orca status alerts (done / blocked reminders)",
   proactiveAlertsHint: "Send a Feishu reminder card when a bound Orca agent finishes or blocks waiting for input.",
   autoFetchThreadContext: "Auto-fetch recent context on group / topic @mention",
-  autoFetchThreadContextHint: "Include the latest messages as context when @mentioned in a group or topic (requires Feishu message list permission).",
+  autoFetchThreadContextHint: "Fetch 1\u201350 recent messages. Requires Feishu message list permission.",
+  chatContextMessageLimit: "Recent messages to fetch",
+  chatContextMessageLimitError: "Enter a whole number from 1 to 50 for recent messages to fetch.",
   autoArtifactOnLongReply: "Auto-publish Orca Artifact link for long replies",
   autoArtifactOnLongReplyHint: "Publish lengthy replies as an Orca Artifact and include a link to the full report in Feishu.",
   sessionsEmpty: "No session history yet. Supports text, photos, voice & merged forwards isolated per Direct, Group, and Topic (/new \xB7 /stop \xB7 /start).",
@@ -1878,6 +1884,9 @@ function App() {
   const [draftMaxHistoryTurns, setDraftMaxHistoryTurns] = d2(10);
   const [draftProactiveAlerts, setDraftProactiveAlerts] = d2(true);
   const [draftAutoFetchThreadContext, setDraftAutoFetchThreadContext] = d2(true);
+  const [draftChatContextMessageLimit, setDraftChatContextMessageLimit] = d2(
+    String(DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT)
+  );
   const [draftAutoArtifactOnLongReply, setDraftAutoArtifactOnLongReply] = d2(true);
   const [saving, setSaving] = d2(false);
   const [refreshingAgents, setRefreshingAgents] = d2(false);
@@ -1930,6 +1939,7 @@ function App() {
     setDraftMaxHistoryTurns(c3.maxHistoryTurns);
     setDraftProactiveAlerts(c3.proactiveAlerts ?? true);
     setDraftAutoFetchThreadContext(c3.autoFetchThreadContext ?? true);
+    setDraftChatContextMessageLimit(String(c3.chatContextMessageLimit ?? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT));
     setDraftAutoArtifactOnLongReply(c3.autoArtifactOnLongReply ?? true);
     setBotTestResult(null);
     setSaveError("");
@@ -1938,7 +1948,7 @@ function App() {
   const isDirty = T2(() => {
     if (!draftBase) return false;
     const c3 = draftBase;
-    return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftEnvironment !== (c3.environment || "local") || draftWorkspaceId !== (c3.workspaceId ?? "") || draftCwd !== c3.cwd || draftContextDir !== (c3.contextDir ?? "") || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyFormat !== (c3.replyFormat ?? "card") || draftReactionEnabled !== (c3.reactionEnabled ?? true) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns || draftProactiveAlerts !== (c3.proactiveAlerts ?? true) || draftAutoFetchThreadContext !== (c3.autoFetchThreadContext ?? true) || draftAutoArtifactOnLongReply !== (c3.autoArtifactOnLongReply ?? true);
+    return draftName !== c3.name || draftDesc !== c3.description || draftDomain !== c3.domain || draftAppId !== c3.appId || draftAppSecret.length > 0 || draftVerificationToken.length > 0 || draftEncryptKey.length > 0 || draftSystemPrompt !== c3.systemPrompt || draftAgentId !== c3.agentId || draftModel !== (c3.model ?? "") || draftEnvironment !== (c3.environment || "local") || draftWorkspaceId !== (c3.workspaceId ?? "") || draftCwd !== c3.cwd || draftContextDir !== (c3.contextDir ?? "") || draftReplyAllP2P !== c3.triggers.replyAllP2P || draftGroupMention !== c3.triggers.groupRequireMention || draftWhitelistOnly !== c3.triggers.whitelistOnly || draftAllowUsers !== formatIdList(c3.triggers.allowUsers) || draftAllowChats !== formatIdList(c3.triggers.allowChats) || draftDenyUsers !== formatIdList(c3.triggers.denyUsers) || draftDenyChats !== formatIdList(c3.triggers.denyChats) || draftAdminUsers !== formatIdList(c3.triggers.adminUsers) || draftReplyFormat !== (c3.replyFormat ?? "card") || draftReactionEnabled !== (c3.reactionEnabled ?? true) || draftReplyStyle !== c3.replyStyle || draftSafetyMode !== c3.safetyMode || draftTimeoutSec !== c3.timeoutSec || draftMaxConcurrency !== c3.maxConcurrency || draftMaxHistoryTurns !== c3.maxHistoryTurns || draftProactiveAlerts !== (c3.proactiveAlerts ?? true) || draftAutoFetchThreadContext !== (c3.autoFetchThreadContext ?? true) || draftChatContextMessageLimit !== String(c3.chatContextMessageLimit ?? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT) || draftAutoArtifactOnLongReply !== (c3.autoArtifactOnLongReply ?? true);
   }, [
     draftBase,
     draftName,
@@ -1972,6 +1982,7 @@ function App() {
     draftMaxHistoryTurns,
     draftProactiveAlerts,
     draftAutoFetchThreadContext,
+    draftChatContextMessageLimit,
     draftAutoArtifactOnLongReply
   ]);
   const selectedConfig = selectedBot?.config;
@@ -2119,6 +2130,11 @@ function App() {
       setSaveError(t3.errRequired);
       return;
     }
+    const chatContextMessageLimit = draftChatContextMessageLimit === "" ? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT : Number(draftChatContextMessageLimit);
+    if (!Number.isInteger(chatContextMessageLimit) || chatContextMessageLimit < 1 || chatContextMessageLimit > MAX_CHAT_CONTEXT_MESSAGE_LIMIT) {
+      setSaveError(t3.chatContextMessageLimitError);
+      return;
+    }
     setSaveError("");
     setSaving(true);
     try {
@@ -2160,6 +2176,7 @@ function App() {
         maxHistoryTurns: Math.min(50, Math.max(1, Number(draftMaxHistoryTurns) || 10)),
         proactiveAlerts: draftProactiveAlerts,
         autoFetchThreadContext: draftAutoFetchThreadContext,
+        chatContextMessageLimit,
         autoArtifactOnLongReply: draftAutoArtifactOnLongReply
       };
       const { bot } = await requestWorker("bots.update", payload);
@@ -3093,15 +3110,32 @@ function App() {
                     hint: t3.proactiveAlertsHint
                   }
                 ),
-                /* @__PURE__ */ u3(
-                  CheckboxRow,
-                  {
-                    checked: draftAutoFetchThreadContext,
-                    onChange: setDraftAutoFetchThreadContext,
-                    label: t3.autoFetchThreadContext,
-                    hint: t3.autoFetchThreadContextHint
-                  }
-                ),
+                /* @__PURE__ */ u3("div", { class: "fab-chat-context-row", children: [
+                  /* @__PURE__ */ u3(
+                    CheckboxRow,
+                    {
+                      checked: draftAutoFetchThreadContext,
+                      onChange: setDraftAutoFetchThreadContext,
+                      label: t3.autoFetchThreadContext,
+                      hint: t3.autoFetchThreadContextHint
+                    }
+                  ),
+                  /* @__PURE__ */ u3(
+                    "input",
+                    {
+                      class: "fab-input fab-chat-context-limit",
+                      type: "number",
+                      min: 1,
+                      max: MAX_CHAT_CONTEXT_MESSAGE_LIMIT,
+                      step: 1,
+                      "aria-label": t3.chatContextMessageLimit,
+                      title: t3.chatContextMessageLimit,
+                      placeholder: String(DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT),
+                      value: draftChatContextMessageLimit,
+                      onInput: (e3) => setDraftChatContextMessageLimit(e3.currentTarget.value)
+                    }
+                  )
+                ] }),
                 /* @__PURE__ */ u3(
                   CheckboxRow,
                   {

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
+  DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT,
   DEFAULT_TASK_TIMEOUT_SEC,
   DEFAULT_TRIGGER_RULES,
   MAX_TASK_TIMEOUT_SEC,
@@ -96,6 +97,7 @@ export class BotStore {
       reactionEnabled: cfg.reactionEnabled ?? true,
       proactiveAlerts: cfg.proactiveAlerts ?? true,
       autoFetchThreadContext: cfg.autoFetchThreadContext ?? true,
+      chatContextMessageLimit: cfg.chatContextMessageLimit ?? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT,
       autoArtifactOnLongReply: cfg.autoArtifactOnLongReply ?? true,
       timeoutSec,
       triggers: { ...DEFAULT_TRIGGER_RULES, ...(cfg.triggers ?? {}) }
@@ -397,6 +399,7 @@ export class BotStore {
       reactionEnabled: input.reactionEnabled ?? true,
       proactiveAlerts: input.proactiveAlerts ?? true,
       autoFetchThreadContext: input.autoFetchThreadContext ?? true,
+      chatContextMessageLimit: input.chatContextMessageLimit ?? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT,
       autoArtifactOnLongReply: input.autoArtifactOnLongReply ?? true,
       replyStyle: input.replyStyle ?? 'stream',
       safetyMode: input.safetyMode ?? 'confirm',
@@ -455,6 +458,8 @@ export class BotStore {
         input.autoFetchThreadContext !== undefined
           ? input.autoFetchThreadContext
           : (existing.autoFetchThreadContext ?? true),
+      chatContextMessageLimit:
+        input.chatContextMessageLimit ?? existing.chatContextMessageLimit ?? DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT,
       autoArtifactOnLongReply:
         input.autoArtifactOnLongReply !== undefined
           ? input.autoArtifactOnLongReply

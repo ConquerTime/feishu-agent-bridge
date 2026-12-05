@@ -1,4 +1,8 @@
 import type * as Lark from '@larksuiteoapi/node-sdk'
+import {
+  DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT,
+  MAX_CHAT_CONTEXT_MESSAGE_LIMIT
+} from '../../shared/types'
 
 export interface FetchRecentChatContextParams {
   client: Lark.Client
@@ -66,7 +70,10 @@ function extractReadableText(msgType: string | undefined, rawContent: string | u
 export async function fetchRecentChatContext(
   params: FetchRecentChatContextParams
 ): Promise<string> {
-  const limit = Math.max(1, Math.min(20, params.limit ?? 10))
+  const requested = params.limit
+  const limit = typeof requested === 'number' && Number.isInteger(requested)
+    ? Math.min(MAX_CHAT_CONTEXT_MESSAGE_LIMIT, Math.max(1, requested))
+    : DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT
   const containerIdType = params.threadId ? 'thread' : 'chat'
   const containerId = params.threadId || params.chatId
   if (!containerId) return ''
@@ -77,10 +84,12 @@ export async function fetchRecentChatContext(
         container_id_type: containerIdType,
         container_id: containerId,
         sort_type: 'ByCreateTimeDesc',
-        page_size: Math.min(50, limit + 2)
+        // Allow for the triggering message, which is filtered out below.
+        page_size: Math.min(MAX_CHAT_CONTEXT_MESSAGE_LIMIT, limit + (params.currentMessageId ? 1 : 0))
       }
     })
 
+    if (res?.code) return ''
     const items = res?.data?.items ?? []
     if (!Array.isArray(items) || items.length === 0) return ''
 
@@ -92,8 +101,8 @@ export async function fetchRecentChatContext(
         return true
       })
       .slice(0, limit)
-      .reverse()
 
+    // Spend the prompt budget on the newest messages, then present them chronologically.
     const lines: string[] = []
     let totalChars = 0
     for (const item of filtered) {
@@ -104,13 +113,14 @@ export async function fetchRecentChatContext(
       const clipped =
         text.length > MAX_LINE_CHARS ? `${text.slice(0, MAX_LINE_CHARS)}…` : text
       const line = `- ${senderRole}${senderId}: ${clipped}`
-      if (totalChars + line.length > MAX_TOTAL_CHARS) break
+      const lineChars = line.length + (lines.length > 0 ? 1 : 0)
+      if (totalChars + lineChars > MAX_TOTAL_CHARS) break
       lines.push(line)
-      totalChars += line.length
+      totalChars += lineChars
     }
 
     if (lines.length === 0) return ''
-    return `[Recent Chat Context]\n${lines.join('\n')}\n[/Recent Chat Context]`
+    return `[Recent Chat Context]\n${lines.reverse().join('\n')}\n[/Recent Chat Context]`
   } catch {
     return ''
   }
