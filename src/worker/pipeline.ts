@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type * as Lark from '@larksuiteoapi/node-sdk'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { BotConfig, FeishuChatType, TaskHistoryItem } from '../shared/types'
-import { listSelectableChats } from './agents/orcaSessionRunner'
+import { listSelectableChats, watchForLateReply } from './agents/orcaSessionRunner'
 import type { AgentRegistry } from './agents/adapters'
+import type { LateReplyContext } from './agents/types'
 import type { CardActionPayload, CardActionResponse, FeishuBotManager } from './feishu/botManager'
 import {
   buildConfirmCard,
@@ -39,6 +40,9 @@ interface PendingConfirmation {
 const CONFIRM_TTL_MS = 5 * 60 * 1000
 const STREAM_PATCH_INTERVAL_MS = 850
 const MAX_TASK_HISTORY = 50
+/** How long a timed-out turn is still watched for its eventual final reply. */
+const LATE_REPLY_WINDOW_MS = 30 * 60 * 1000
+const LATE_REPLY_POLL_MS = 5000
 
 function jsonClean<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -48,6 +52,7 @@ export class MessagePipeline {
   private readonly runningChats = new Set<string>()
   private readonly pendingConfirms = new Map<string, PendingConfirmation>()
   private readonly recentTasks: TaskHistoryItem[] = []
+  private readonly lateWatchers = new Set<AbortController>()
   private readonly orca: OrcaWorkerApi
   private readonly botStore: BotStore
   private readonly sessions: SessionStore
@@ -87,6 +92,14 @@ export class MessagePipeline {
         this.recentTasks.splice(i, 1)
       }
     }
+  }
+
+  /** Stops all background late-reply watchers (called on worker deactivate). */
+  dispose(): void {
+    for (const controller of this.lateWatchers) {
+      controller.abort()
+    }
+    this.lateWatchers.clear()
   }
 
   private upsertTask(task: TaskHistoryItem): void {
@@ -595,6 +608,92 @@ export class MessagePipeline {
     }
   }
 
+  /**
+   * After a task times out, keep watching the same Orca session until the turn
+   * settles, then push its final reply back to the same Feishu chat once.
+   * Bounded by LATE_REPLY_WINDOW_MS and cancelled on worker shutdown.
+   */
+  private startLateReplyWatch(params: {
+    bot: BotConfig
+    client: Lark.Client
+    chatId: string
+    chatType: FeishuChatType
+    threadId?: string
+    replyToMessageId: string
+    senderOpenId: string
+    sessionKey: string
+    prompt: string
+    agentName: string
+    maxHistoryTurns: number
+    context: LateReplyContext
+  }): void {
+    const controller = new AbortController()
+    this.lateWatchers.add(controller)
+    const replyInThread = params.chatType === 'topic'
+    this.logs.info(
+      'pipeline',
+      `Task timed out; watching Orca session ${params.context.orcaSessionId} for a late reply (up to ${LATE_REPLY_WINDOW_MS / 60_000} min)`,
+      params.bot.id
+    )
+
+    void watchForLateReply(params.context, {
+      signal: controller.signal,
+      timeoutMs: LATE_REPLY_WINDOW_MS,
+      pollMs: LATE_REPLY_POLL_MS,
+      onLateReply: async (text) => {
+        await sendCardReply(params.client, {
+          chatId: params.chatId,
+          replyToMessageId: params.replyToMessageId,
+          replyInThread,
+          cardJson: buildReplyCard({
+            title: `${params.bot.name} · ⏳ 迟到回复`,
+            body: text,
+            status: 'done',
+            footer: `${params.agentName} · 任务超时后补发`
+          })
+        })
+        await this.sessions.appendTurn({
+          botId: params.bot.id,
+          sessionKey: params.sessionKey,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          senderOpenId: params.senderOpenId,
+          userText: params.prompt,
+          assistantText: text,
+          maxHistoryTurns: params.maxHistoryTurns
+        })
+        try {
+          this.orca.panels.post('bridge.sessionsUpdated', {
+            botId: params.bot.id,
+            sessions: jsonClean(this.sessions.listByBot(params.bot.id))
+          })
+        } catch {
+          // Ignore
+        }
+        this.logs.info(
+          'pipeline',
+          `Delivered late reply (${text.length} chars) after timeout`,
+          params.bot.id
+        )
+      }
+    })
+      .then((outcome) => {
+        if (outcome === 'delivered') return
+        this.logs.info('pipeline', `Late-reply watch ended: ${outcome}`, params.bot.id)
+      })
+      .catch((err) => {
+        this.logs.warn(
+          'pipeline',
+          `Late-reply watch failed: ${err instanceof Error ? err.message : String(err)}`,
+          params.bot.id
+        )
+      })
+      .finally(() => {
+        this.lateWatchers.delete(controller)
+      })
+  }
+
   private async executeAgentTask(params: {
     bot: BotConfig
     client: Lark.Client
@@ -629,7 +728,11 @@ export class MessagePipeline {
     const startedAt = Date.now()
     const controller = new AbortController()
     const timeoutMs = params.bot.timeoutSec * 1000
-    const timeoutTimer = setTimeout(() => controller.abort(), timeoutMs)
+    let timedOut = false
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
 
     this.botManager.adjustActiveTasks(params.bot.id, 1)
     this.upsertTask({
@@ -647,6 +750,7 @@ export class MessagePipeline {
 
     let streamMessageId: string | undefined
     let lastPatchAt = 0
+    let lastStreamedText = ''
     let pendingPatchText: string | null = null
     let patchInFlight = false
 
@@ -710,6 +814,7 @@ export class MessagePipeline {
       const onStreamChunk =
         params.bot.replyStyle === 'stream'
           ? (chunkText: string) => {
+              lastStreamedText = chunkText
               if (Date.now() - lastPatchAt >= STREAM_PATCH_INTERVAL_MS) {
                 void flushPatch(chunkText)
               } else {
@@ -766,9 +871,30 @@ export class MessagePipeline {
 
       const durationMs = Date.now() - startedAt
       const stats = await this.botStore.recordTaskCompleted(params.bot.id, result.ok, durationMs)
+      const willWatchLateReply = timedOut && !result.ok && Boolean(result.lateReply)
+      const timeoutNotice = willWatchLateReply
+        ? '\n\n本轮任务已超时，Bridge 会继续关注该会话；如果 Agent 稍后完成，会用「⏳ 迟到回复」补发。'
+        : ''
       const finalBody = result.ok
         ? result.text || '(Agent returned an empty response)'
-        : `Task failed: ${result.error || 'Unknown error'}`
+        : `Task failed: ${result.error || 'Unknown error'}${timeoutNotice}`
+
+      if (willWatchLateReply && result.lateReply) {
+        this.startLateReplyWatch({
+          bot: params.bot,
+          client: params.client,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          replyToMessageId: params.replyToMessageId,
+          senderOpenId: params.senderOpenId,
+          sessionKey: params.sessionKey,
+          prompt: params.prompt,
+          agentName: adapter.displayName,
+          maxHistoryTurns: params.bot.maxHistoryTurns,
+          context: result.lateReply
+        })
+      }
 
       if (streamMessageId) {
         await patchCardMessage(

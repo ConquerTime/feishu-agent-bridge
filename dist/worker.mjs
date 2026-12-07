@@ -28634,13 +28634,13 @@ var require_lib2 = __commonJS({
       Domain2[Domain2["Lark"] = 1] = "Lark";
     })(exports.Domain || (exports.Domain = {}));
     exports.LoggerLevel = void 0;
-    (function(LoggerLevel3) {
-      LoggerLevel3[LoggerLevel3["fatal"] = 0] = "fatal";
-      LoggerLevel3[LoggerLevel3["error"] = 1] = "error";
-      LoggerLevel3[LoggerLevel3["warn"] = 2] = "warn";
-      LoggerLevel3[LoggerLevel3["info"] = 3] = "info";
-      LoggerLevel3[LoggerLevel3["debug"] = 4] = "debug";
-      LoggerLevel3[LoggerLevel3["trace"] = 5] = "trace";
+    (function(LoggerLevel4) {
+      LoggerLevel4[LoggerLevel4["fatal"] = 0] = "fatal";
+      LoggerLevel4[LoggerLevel4["error"] = 1] = "error";
+      LoggerLevel4[LoggerLevel4["warn"] = 2] = "warn";
+      LoggerLevel4[LoggerLevel4["info"] = 3] = "info";
+      LoggerLevel4[LoggerLevel4["debug"] = 4] = "debug";
+      LoggerLevel4[LoggerLevel4["trace"] = 5] = "trace";
     })(exports.LoggerLevel || (exports.LoggerLevel = {}));
     var CEventType = Symbol("event-type");
     var CTenantKey = Symbol("tenant-key");
@@ -122398,7 +122398,7 @@ var require_lib2 = __commonJS({
         });
       }
     };
-    var Client3 = class extends Client$1 {
+    var Client4 = class extends Client$1 {
       static {
         __name(this, "Client");
       }
@@ -127735,7 +127735,7 @@ ${lines.join("\n")}
         this.connected = false;
         this.opts = opts;
         this.logger = new LoggerProxy((_a = opts.loggerLevel) !== null && _a !== void 0 ? _a : exports.LoggerLevel.info, (_b = opts.logger) !== null && _b !== void 0 ? _b : defaultLogger);
-        this.rawClient = new Client3({
+        this.rawClient = new Client4({
           appId: opts.appId,
           appSecret: opts.appSecret,
           domain: (_c = opts.domain) !== null && _c !== void 0 ? _c : exports.Domain.Feishu,
@@ -128255,7 +128255,7 @@ ${lines.join("\n")}
     exports.CAppTicket = CAppTicket;
     exports.CTenantAccessToken = CTenantAccessToken;
     exports.CardActionHandler = CardActionHandler;
-    exports.Client = Client3;
+    exports.Client = Client4;
     exports.ClientAssertionError = ClientAssertionError;
     exports.DefaultCache = DefaultCache;
     exports.EventDispatcher = EventDispatcher2;
@@ -133750,11 +133750,83 @@ ${relayNote}`;
     result: {
       ok: false,
       text: lastStreamed,
-      error: "Task timed out or cancelled."
+      error: "Task timed out or cancelled.",
+      lateReply: {
+        orcaSessionId: activeBinding.orcaSessionId,
+        orcaSurface: activeBinding.orcaSurface,
+        worktreeId: wt.id,
+        agentId: params.agentId,
+        mailSubject,
+        terminalBaseline,
+        lastStreamed
+      }
     }
   };
 }
 __name(runViaOrcaWorkspaceSession, "runViaOrcaWorkspaceSession");
+function isBaselineMatch(baseline, entries, overlap) {
+  return baseline.slice(-overlap).every(
+    (e, i) => e.kind === entries[i]?.kind && e.role === entries[i]?.role && e.text === entries[i]?.text
+  );
+}
+__name(isBaselineMatch, "isBaselineMatch");
+async function watchForLateReply(ctx, opts) {
+  const orcaBin = await resolveOrcaBinary();
+  if (!orcaBin) return "unavailable";
+  const deadline = Date.now() + Math.max(0, opts.timeoutMs);
+  const pollMs = Math.max(1e3, opts.pollMs ?? 5e3);
+  let missingSession = 0;
+  let missingPlace = 0;
+  while (!opts.signal.aborted && Date.now() < deadline) {
+    await sleep(pollMs, opts.signal);
+    if (opts.signal.aborted) break;
+    const { show, read } = await inspectSession(orcaBin, ctx.orcaSessionId, opts.signal);
+    if (!show || !read) {
+      missingSession += 1;
+      if (missingSession >= 3) return "unavailable";
+      continue;
+    }
+    missingSession = 0;
+    const place = show.places?.find(
+      (p) => p.kind === ctx.orcaSurface && p.agent === ctx.agentId && (!ctx.worktreeId || p.worktreeId === ctx.worktreeId)
+    );
+    if (!place) {
+      missingPlace += 1;
+      if (missingPlace >= 3) return "unavailable";
+      continue;
+    }
+    missingPlace = 0;
+    const entries = read.entries ?? [];
+    let start = 0;
+    if (!ctx.mailSubject && ctx.terminalBaseline.length) {
+      let overlap = Math.min(entries.length, ctx.terminalBaseline.length);
+      while (overlap && !isBaselineMatch(ctx.terminalBaseline, entries, overlap)) overlap--;
+      start = overlap;
+    }
+    const userIdx = entries.findIndex(
+      (e, i) => i >= start && e.kind === "message" && e.role === "user" && (!ctx.mailSubject || Boolean(e.text?.split("\n").includes(`Subject: ${ctx.mailSubject}`)))
+    );
+    if (userIdx < 0) continue;
+    const later = entries.slice(userIdx + 1);
+    const nextUser = later.findIndex((e) => e.kind === "message" && e.role === "user");
+    const afterUser = nextUser < 0 ? later : later.slice(0, nextUser);
+    const assistantText = afterUser.filter((e) => e.kind === "message" && e.role === "assistant" && typeof e.text === "string").map((e) => e.text.trim()).filter(Boolean).join("\n\n");
+    const placeState = place.state;
+    if (placeState === "working" || read.state === "working") continue;
+    if (placeState === "blocked" || placeState === "waiting") continue;
+    if (placeState !== "done") continue;
+    if (assistantText) {
+      if (assistantText === ctx.lastStreamed) return "already-delivered";
+      await opts.onLateReply(assistantText);
+      return "delivered";
+    }
+    if (afterUser.some((e) => e.kind === "error" && typeof e.text === "string")) {
+      return "settled-without-reply";
+    }
+  }
+  return opts.signal.aborted ? "cancelled" : "expired";
+}
+__name(watchForLateReply, "watchForLateReply");
 
 // src/worker/agents/adapters.ts
 var OrcaAgentAdapter = class {
@@ -134468,8 +134540,576 @@ var FeishuBotManager = class {
   }
 };
 
-// src/worker/feishu/qrOnboarding.ts
+// src/worker/feishu/pushServer.ts
 var Lark3 = __toESM(require_lib2(), 1);
+import { createServer } from "node:http";
+import { unlink, writeFile as writeFile2 } from "node:fs/promises";
+
+// src/worker/feishu/cardBuilder.ts
+var MAX_CARD_MARKDOWN_LEN = 24e3;
+var cardV2Disabled = false;
+function cardV1EnvForced() {
+  const flag = process.env.FEISHU_CARD_V1;
+  return flag === "1" || flag === "true";
+}
+__name(cardV1EnvForced, "cardV1EnvForced");
+function sleep3(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+__name(sleep3, "sleep");
+function truncateCardText(text) {
+  if (text.length <= MAX_CARD_MARKDOWN_LEN) return text;
+  return `${text.slice(0, MAX_CARD_MARKDOWN_LEN - 40)}
+
+\u2026 *(truncated)*`;
+}
+__name(truncateCardText, "truncateCardText");
+function isTableRow(line) {
+  return /^\s*\|.*\|\s*$/.test(line);
+}
+__name(isTableRow, "isTableRow");
+function isTableDelimiter(line) {
+  return /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(line);
+}
+__name(isTableDelimiter, "isTableDelimiter");
+function normalizeMarkdownForV1(md) {
+  const lines = md.split("\n");
+  const out = [];
+  let inFence = false;
+  let fenceMarker = "";
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = marker;
+      } else if (marker === fenceMarker) {
+        inFence = false;
+        fenceMarker = "";
+      }
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    if (isTableRow(line) && i + 1 < lines.length && isTableDelimiter(lines[i + 1])) {
+      const table = [line, lines[i + 1]];
+      i += 2;
+      while (i < lines.length && isTableRow(lines[i])) {
+        table.push(lines[i]);
+        i += 1;
+      }
+      out.push("```", ...table, "```");
+      continue;
+    }
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (heading) {
+      out.push(`**\u258D${heading[1].trim()}**`);
+      i += 1;
+      continue;
+    }
+    const quote2 = line.match(/^(\s*)(>+)\s?(.*)$/);
+    if (quote2) {
+      out.push(`${quote2[1]}${"\u258E".repeat(quote2[2].length)}${quote2[3]}`);
+      i += 1;
+      continue;
+    }
+    out.push(line);
+    i += 1;
+  }
+  return out.join("\n");
+}
+__name(normalizeMarkdownForV1, "normalizeMarkdownForV1");
+function v1Footer(footer) {
+  return { tag: "note", elements: [{ tag: "plain_text", content: footer }] };
+}
+__name(v1Footer, "v1Footer");
+function v2Footer(footer) {
+  return { tag: "markdown", content: `<font color='grey'>${footer}</font>` };
+}
+__name(v2Footer, "v2Footer");
+function buildV1ReplyCard(params) {
+  const elements = [
+    { tag: "markdown", content: normalizeMarkdownForV1(params.body) }
+  ];
+  if (params.footer) elements.push(v1Footer(params.footer));
+  return {
+    config: { wide_screen_mode: true, update_multi: true },
+    header: { template: params.template, title: { tag: "plain_text", content: params.title } },
+    elements
+  };
+}
+__name(buildV1ReplyCard, "buildV1ReplyCard");
+function buildReplyCard(params) {
+  const template = params.status === "error" ? "red" : params.status === "streaming" ? "blue" : "green";
+  const body = truncateCardText(params.body || "\u2026");
+  if (isCardV2Disabled()) {
+    return JSON.stringify(
+      buildV1ReplyCard({ template, title: params.title, body, footer: params.footer })
+    );
+  }
+  const elements = [{ tag: "markdown", content: body }];
+  if (params.footer) elements.push(v2Footer(params.footer));
+  return JSON.stringify({
+    schema: "2.0",
+    config: { width_mode: "fill", update_multi: true },
+    header: { template, title: { tag: "plain_text", content: params.title } },
+    body: { elements }
+  });
+}
+__name(buildReplyCard, "buildReplyCard");
+function isCardV2Disabled() {
+  return cardV2Disabled || cardV1EnvForced();
+}
+__name(isCardV2Disabled, "isCardV2Disabled");
+function downgradeCardJsonToV1(cardJson) {
+  let card;
+  try {
+    card = JSON.parse(cardJson);
+  } catch {
+    return cardJson;
+  }
+  if (!card || card.schema !== "2.0") return cardJson;
+  const body = card.body;
+  const elements = Array.isArray(body?.elements) ? body.elements : [];
+  const v1Elements = elements.map((element) => {
+    const el = element;
+    if (el.tag === "markdown" && typeof el.content === "string") {
+      return { ...el, content: normalizeMarkdownForV1(el.content) };
+    }
+    return el;
+  });
+  const v1 = {
+    config: { wide_screen_mode: true, update_multi: true },
+    elements: v1Elements
+  };
+  if (card.header) v1.header = card.header;
+  return JSON.stringify(v1);
+}
+__name(downgradeCardJsonToV1, "downgradeCardJsonToV1");
+function buildConfirmCard(params) {
+  const headerTemplate = params.resolved === "approved" ? "green" : params.resolved === "rejected" || params.resolved === "expired" ? "grey" : "orange";
+  const headerTitle = params.resolved === "approved" ? `${params.botName} \xB7 Approved` : params.resolved === "rejected" ? `${params.botName} \xB7 Cancelled` : params.resolved === "expired" ? `${params.botName} \xB7 Expired` : `${params.botName} \xB7 Execution Confirmation`;
+  const elements = [
+    {
+      tag: "markdown",
+      content: `**Agent**: \`${params.agentName}\`
+**Workspace**: \`${params.cwd || "(default)"}\`
+**Task**:
+> ${params.promptPreview.replace(/\n/g, "\n> ")}`
+    }
+  ];
+  if (!params.resolved) {
+    elements.push({
+      tag: "action",
+      actions: [
+        {
+          tag: "button",
+          text: { tag: "plain_text", content: "Approve & Run" },
+          type: "primary",
+          value: { action: "approve", token: params.token, botId: params.botId }
+        },
+        {
+          tag: "button",
+          text: { tag: "plain_text", content: "Cancel" },
+          type: "danger",
+          value: { action: "reject", token: params.token, botId: params.botId }
+        }
+      ]
+    });
+  } else {
+    elements.push({
+      tag: "note",
+      elements: [{ tag: "plain_text", content: `Status: ${params.resolved}` }]
+    });
+  }
+  return JSON.stringify({
+    config: { wide_screen_mode: true, update_multi: true },
+    header: {
+      template: headerTemplate,
+      title: { tag: "plain_text", content: headerTitle }
+    },
+    elements
+  });
+}
+__name(buildConfirmCard, "buildConfirmCard");
+async function withFeishuRetry(fn, maxAttempts = 4) {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      attempt += 1;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isRateLimit = msg.includes("99991400") || msg.includes("429") || msg.includes("frequency");
+      if (isRateLimit && attempt < maxAttempts) {
+        await sleep3(500 * Math.pow(2, attempt - 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+__name(withFeishuRetry, "withFeishuRetry");
+async function sendTextReply(client, params) {
+  const content = JSON.stringify({ text: params.text });
+  if (params.replyToMessageId) {
+    const res2 = await withFeishuRetry(
+      () => client.im.v1.message.reply({
+        path: { message_id: params.replyToMessageId },
+        data: {
+          msg_type: "text",
+          content,
+          ...params.replyInThread ? { reply_in_thread: true } : {}
+        }
+      })
+    );
+    return res2?.data?.message_id;
+  }
+  const res = await withFeishuRetry(
+    () => client.im.v1.message.create({
+      params: { receive_id_type: "chat_id" },
+      data: { receive_id: params.chatId, msg_type: "text", content }
+    })
+  );
+  return res?.data?.message_id;
+}
+__name(sendTextReply, "sendTextReply");
+async function sendCardReply(client, params) {
+  const send = /* @__PURE__ */ __name(async (content) => {
+    if (params.replyToMessageId) {
+      const res2 = await withFeishuRetry(
+        () => client.im.v1.message.reply({
+          path: { message_id: params.replyToMessageId },
+          data: {
+            msg_type: "interactive",
+            content,
+            ...params.replyInThread ? { reply_in_thread: true } : {}
+          }
+        })
+      );
+      return res2?.data?.message_id;
+    }
+    const res = await withFeishuRetry(
+      () => client.im.v1.message.create({
+        params: { receive_id_type: "chat_id" },
+        data: { receive_id: params.chatId, msg_type: "interactive", content }
+      })
+    );
+    return res?.data?.message_id;
+  }, "send");
+  try {
+    return await send(params.cardJson);
+  } catch (err) {
+    const fallback = downgradeCardJsonToV1(params.cardJson);
+    if (fallback === params.cardJson) throw err;
+    const reason = err instanceof Error ? err.message : String(err);
+    const warning = `Card JSON 2.0 send failed (${reason}); retrying as 1.0.`;
+    if (params.onWarn) params.onWarn(warning);
+    else console.warn(`[feishu-card] ${warning}`);
+    try {
+      const messageId = await send(fallback);
+      cardV2Disabled = true;
+      return messageId;
+    } catch {
+      throw err;
+    }
+  }
+}
+__name(sendCardReply, "sendCardReply");
+async function patchCardMessage(client, messageId, cardJson) {
+  await withFeishuRetry(
+    () => client.im.v1.message.patch({
+      path: { message_id: messageId },
+      data: { content: cardJson }
+    })
+  );
+}
+__name(patchCardMessage, "patchCardMessage");
+
+// src/worker/feishu/pushServer.ts
+var DEFAULT_PUSH_PORT = 47821;
+var ENDPOINT_FILE = "/tmp/feishu-agent-bridge-push.json";
+var MAX_BODY_BYTES = 256 * 1024;
+var PushError = class extends Error {
+  static {
+    __name(this, "PushError");
+  }
+  status;
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+function sendJson(res, status, payload) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.end(JSON.stringify(payload));
+}
+__name(sendJson, "sendJson");
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    const fail = /* @__PURE__ */ __name((err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    }, "fail");
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        fail(new PushError(413, "Request body is too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      if (size === 0) {
+        resolve(void 0);
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new PushError(400, "Request body must be valid JSON."));
+      }
+    });
+    req.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
+  });
+}
+__name(readJsonBody, "readJsonBody");
+function validatePushInput(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new PushError(400, "Request body must be a JSON object.");
+  }
+  const obj = raw;
+  if (typeof obj.text !== "string" || obj.text.trim().length === 0) {
+    throw new PushError(400, '"text" is required and must be a non-empty string.');
+  }
+  const format = obj.format === void 0 ? "text" : obj.format;
+  if (format !== "text" && format !== "markdown") {
+    throw new PushError(400, '"format" must be "text" or "markdown".');
+  }
+  const optionalString2 = /* @__PURE__ */ __name((key) => {
+    const value = obj[key];
+    if (value === void 0 || value === null) return void 0;
+    if (typeof value !== "string" || value.trim().length === 0) {
+      throw new PushError(400, `"${key}" must be a non-empty string when provided.`);
+    }
+    return value;
+  }, "optionalString");
+  return {
+    text: obj.text,
+    format,
+    title: optionalString2("title"),
+    chatId: optionalString2("chatId"),
+    botId: optionalString2("botId")
+  };
+}
+__name(validatePushInput, "validatePushInput");
+function buildMarkdownCard(text, title) {
+  if (isCardV2Disabled()) {
+    const card2 = {
+      config: { wide_screen_mode: true },
+      elements: [{ tag: "markdown", content: normalizeMarkdownForV1(text) }]
+    };
+    if (title) {
+      card2.header = { template: "blue", title: { tag: "plain_text", content: title } };
+    }
+    return JSON.stringify(card2);
+  }
+  const card = {
+    schema: "2.0",
+    config: { width_mode: "fill", update_multi: true },
+    body: { elements: [{ tag: "markdown", content: text }] }
+  };
+  if (title) {
+    card.header = { template: "blue", title: { tag: "plain_text", content: title } };
+  }
+  return JSON.stringify(card);
+}
+__name(buildMarkdownCard, "buildMarkdownCard");
+function listenOn(port, handler) {
+  return new Promise((resolve, reject) => {
+    const server = createServer(handler);
+    const onError = /* @__PURE__ */ __name((err) => {
+      server.off("listening", onListening);
+      server.close(() => void 0);
+      reject(err);
+    }, "onError");
+    const onListening = /* @__PURE__ */ __name(() => {
+      server.off("error", onError);
+      const address = server.address();
+      resolve({ server, port: typeof address === "object" && address ? address.port : port });
+    }, "onListening");
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, "127.0.0.1");
+  });
+}
+__name(listenOn, "listenOn");
+var PushServer = class {
+  static {
+    __name(this, "PushServer");
+  }
+  botStore;
+  sessions;
+  botManager;
+  logs;
+  server = null;
+  stopped = false;
+  constructor(params) {
+    this.botStore = params.botStore;
+    this.sessions = params.sessions;
+    this.botManager = params.botManager;
+    this.logs = params.logs;
+  }
+  start() {
+    if (this.server) return;
+    this.stopped = false;
+    void this.listen();
+  }
+  async listen() {
+    let listening = null;
+    try {
+      listening = await listenOn(DEFAULT_PUSH_PORT, (req, res) => {
+        void this.handle(req, res);
+      });
+    } catch (err) {
+      if (err.code !== "EADDRINUSE") {
+        this.logs.error("push", `Failed to start push API: ${String(err)}`);
+        return;
+      }
+      this.logs.warn(
+        "push",
+        `Port ${DEFAULT_PUSH_PORT} is in use; starting push API on an ephemeral loopback port.`
+      );
+      try {
+        listening = await listenOn(0, (req, res) => {
+          void this.handle(req, res);
+        });
+      } catch (fallbackErr) {
+        this.logs.error("push", `Failed to start push API: ${String(fallbackErr)}`);
+        return;
+      }
+    }
+    if (this.stopped) {
+      listening.server.close();
+      return;
+    }
+    this.server = listening.server;
+    const url = `http://127.0.0.1:${listening.port}/push`;
+    await writeFile2(
+      ENDPOINT_FILE,
+      JSON.stringify({ url, port: listening.port, pid: process.pid }),
+      { mode: 384 }
+    ).catch(() => void 0);
+    this.logs.info("push", `Push API listening on ${url}`);
+  }
+  async handle(req, res) {
+    const path3 = (req.url ?? "").split("?")[0];
+    if (path3 !== "/push") {
+      sendJson(res, 404, { ok: false, error: "Not found. Use POST /push." });
+      return;
+    }
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+      sendJson(res, 405, { ok: false, error: "Method not allowed. Use POST /push." });
+      return;
+    }
+    try {
+      const input = validatePushInput(await readJsonBody(req));
+      const result = await this.deliver(input);
+      sendJson(res, 200, { ok: true, ...result });
+    } catch (err) {
+      const status = err instanceof PushError ? err.status : 502;
+      const message = err instanceof Error ? err.message : String(err);
+      this.logs.warn("push", `Push failed: ${message}`);
+      sendJson(res, status, { ok: false, error: message });
+    }
+  }
+  resolveBot(botId) {
+    if (botId) {
+      const config2 = this.botStore.getConfig(botId);
+      if (!config2) throw new PushError(404, `Bot not found: ${botId}`);
+      return config2;
+    }
+    const configs = this.botStore.listConfigs();
+    const config = configs.find((c) => c.enabled) ?? configs[0];
+    if (!config) throw new PushError(409, "No bot is configured.");
+    return config;
+  }
+  resolveChatId(botId, chatId) {
+    if (chatId) return chatId;
+    const p2p = this.sessions.listByBot(botId).filter((s) => s.chatType === "p2p" && s.chatId);
+    const target = p2p.find((s) => s.orcaSessionId) ?? p2p[0];
+    if (!target) {
+      throw new PushError(
+        409,
+        'No bound p2p chat for this bot. Send the bot a Feishu message first, or pass "chatId".'
+      );
+    }
+    return target.chatId;
+  }
+  async resolveClient(bot) {
+    const connected = this.botManager.getClient(bot.id);
+    if (connected) return connected;
+    const secrets = await this.botStore.getSecrets(bot.id);
+    if (!secrets?.appSecret) {
+      throw new PushError(409, `Bot "${bot.name}" has no stored App Secret.`);
+    }
+    return new Lark3.Client({
+      appId: bot.appId,
+      appSecret: secrets.appSecret,
+      domain: resolveLarkDomain(bot.domain),
+      loggerLevel: Lark3.LoggerLevel.error
+    });
+  }
+  async deliver(input) {
+    const bot = this.resolveBot(input.botId);
+    const chatId = this.resolveChatId(bot.id, input.chatId);
+    const client = await this.resolveClient(bot);
+    const messageId = input.format === "markdown" ? await sendCardReply(client, {
+      chatId,
+      cardJson: buildMarkdownCard(input.text, input.title),
+      onWarn: /* @__PURE__ */ __name((message) => this.logs.warn("push", message, bot.id), "onWarn")
+    }) : await sendTextReply(client, { chatId, text: input.text });
+    if (!messageId) {
+      throw new PushError(502, "Feishu did not return a message_id.");
+    }
+    this.logs.info(
+      "push",
+      `Delivered ${input.format} message to ${chatId} (${messageId})`,
+      bot.id
+    );
+    return { botId: bot.id, chatId, messageId, format: input.format };
+  }
+  async stop() {
+    this.stopped = true;
+    const server = this.server;
+    this.server = null;
+    if (server) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+    await unlink(ENDPOINT_FILE).catch(() => void 0);
+  }
+};
+
+// src/worker/feishu/qrOnboarding.ts
+var Lark4 = __toESM(require_lib2(), 1);
 var import_qrcode = __toESM(require_lib3(), 1);
 import { randomUUID as randomUUID2 } from "node:crypto";
 var QrOnboardingManager = class {
@@ -134490,7 +135130,7 @@ var QrOnboardingManager = class {
     const accountDomain = input.domain === "lark" ? "accounts.larksuite.com" : "accounts.feishu.cn";
     return new Promise((resolve, reject) => {
       let qrResolved = false;
-      const regPromise = Lark3.registerApp({
+      const regPromise = Lark4.registerApp({
         domain: accountDomain,
         larkDomain: "accounts.larksuite.com",
         source: "orca-feishu-agent-bridge",
@@ -134603,164 +135243,6 @@ var QrOnboardingManager = class {
 
 // src/worker/pipeline.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-
-// src/worker/feishu/cardBuilder.ts
-var MAX_CARD_MARKDOWN_LEN = 24e3;
-function sleep3(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-__name(sleep3, "sleep");
-function truncateCardText(text) {
-  if (text.length <= MAX_CARD_MARKDOWN_LEN) return text;
-  return `${text.slice(0, MAX_CARD_MARKDOWN_LEN - 40)}
-
-\u2026 *(truncated)*`;
-}
-__name(truncateCardText, "truncateCardText");
-function buildReplyCard(params) {
-  const template = params.status === "error" ? "red" : params.status === "streaming" ? "blue" : "green";
-  const elements = [
-    {
-      tag: "markdown",
-      content: truncateCardText(params.body || "\u2026")
-    }
-  ];
-  if (params.footer) {
-    elements.push({
-      tag: "note",
-      elements: [{ tag: "plain_text", content: params.footer }]
-    });
-  }
-  return JSON.stringify({
-    config: { wide_screen_mode: true, update_multi: true },
-    header: {
-      template,
-      title: { tag: "plain_text", content: params.title }
-    },
-    elements
-  });
-}
-__name(buildReplyCard, "buildReplyCard");
-function buildConfirmCard(params) {
-  const headerTemplate = params.resolved === "approved" ? "green" : params.resolved === "rejected" || params.resolved === "expired" ? "grey" : "orange";
-  const headerTitle = params.resolved === "approved" ? `${params.botName} \xB7 Approved` : params.resolved === "rejected" ? `${params.botName} \xB7 Cancelled` : params.resolved === "expired" ? `${params.botName} \xB7 Expired` : `${params.botName} \xB7 Execution Confirmation`;
-  const elements = [
-    {
-      tag: "markdown",
-      content: `**Agent**: \`${params.agentName}\`
-**Workspace**: \`${params.cwd || "(default)"}\`
-**Task**:
-> ${params.promptPreview.replace(/\n/g, "\n> ")}`
-    }
-  ];
-  if (!params.resolved) {
-    elements.push({
-      tag: "action",
-      actions: [
-        {
-          tag: "button",
-          text: { tag: "plain_text", content: "Approve & Run" },
-          type: "primary",
-          value: { action: "approve", token: params.token, botId: params.botId }
-        },
-        {
-          tag: "button",
-          text: { tag: "plain_text", content: "Cancel" },
-          type: "danger",
-          value: { action: "reject", token: params.token, botId: params.botId }
-        }
-      ]
-    });
-  } else {
-    elements.push({
-      tag: "note",
-      elements: [{ tag: "plain_text", content: `Status: ${params.resolved}` }]
-    });
-  }
-  return JSON.stringify({
-    config: { wide_screen_mode: true, update_multi: true },
-    header: {
-      template: headerTemplate,
-      title: { tag: "plain_text", content: headerTitle }
-    },
-    elements
-  });
-}
-__name(buildConfirmCard, "buildConfirmCard");
-async function withFeishuRetry(fn, maxAttempts = 4) {
-  let attempt = 0;
-  while (true) {
-    try {
-      return await fn();
-    } catch (err) {
-      attempt += 1;
-      const msg = err instanceof Error ? err.message : String(err);
-      const isRateLimit = msg.includes("99991400") || msg.includes("429") || msg.includes("frequency");
-      if (isRateLimit && attempt < maxAttempts) {
-        await sleep3(500 * Math.pow(2, attempt - 1));
-        continue;
-      }
-      throw err;
-    }
-  }
-}
-__name(withFeishuRetry, "withFeishuRetry");
-async function sendTextReply(client, params) {
-  const content = JSON.stringify({ text: params.text });
-  if (params.replyToMessageId) {
-    const res2 = await withFeishuRetry(
-      () => client.im.v1.message.reply({
-        path: { message_id: params.replyToMessageId },
-        data: {
-          msg_type: "text",
-          content,
-          ...params.replyInThread ? { reply_in_thread: true } : {}
-        }
-      })
-    );
-    return res2?.data?.message_id;
-  }
-  const res = await withFeishuRetry(
-    () => client.im.v1.message.create({
-      params: { receive_id_type: "chat_id" },
-      data: { receive_id: params.chatId, msg_type: "text", content }
-    })
-  );
-  return res?.data?.message_id;
-}
-__name(sendTextReply, "sendTextReply");
-async function sendCardReply(client, params) {
-  if (params.replyToMessageId) {
-    const res2 = await withFeishuRetry(
-      () => client.im.v1.message.reply({
-        path: { message_id: params.replyToMessageId },
-        data: {
-          msg_type: "interactive",
-          content: params.cardJson,
-          ...params.replyInThread ? { reply_in_thread: true } : {}
-        }
-      })
-    );
-    return res2?.data?.message_id;
-  }
-  const res = await withFeishuRetry(
-    () => client.im.v1.message.create({
-      params: { receive_id_type: "chat_id" },
-      data: { receive_id: params.chatId, msg_type: "interactive", content: params.cardJson }
-    })
-  );
-  return res?.data?.message_id;
-}
-__name(sendCardReply, "sendCardReply");
-async function patchCardMessage(client, messageId, cardJson) {
-  await withFeishuRetry(
-    () => client.im.v1.message.patch({
-      path: { message_id: messageId },
-      data: { content: cardJson }
-    })
-  );
-}
-__name(patchCardMessage, "patchCardMessage");
 
 // src/worker/rules/ruleEngine.ts
 function evaluateTriggerRules(bot, msg) {
@@ -135027,6 +135509,8 @@ ${userMessage}`;
 var CONFIRM_TTL_MS = 5 * 60 * 1e3;
 var STREAM_PATCH_INTERVAL_MS = 850;
 var MAX_TASK_HISTORY = 50;
+var LATE_REPLY_WINDOW_MS = 30 * 60 * 1e3;
+var LATE_REPLY_POLL_MS = 5e3;
 function jsonClean(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -135038,6 +135522,7 @@ var MessagePipeline = class {
   runningChats = /* @__PURE__ */ new Set();
   pendingConfirms = /* @__PURE__ */ new Map();
   recentTasks = [];
+  lateWatchers = /* @__PURE__ */ new Set();
   orca;
   botStore;
   sessions;
@@ -135067,6 +135552,13 @@ var MessagePipeline = class {
         this.recentTasks.splice(i, 1);
       }
     }
+  }
+  /** Stops all background late-reply watchers (called on worker deactivate). */
+  dispose() {
+    for (const controller of this.lateWatchers) {
+      controller.abort();
+    }
+    this.lateWatchers.clear();
   }
   upsertTask(task) {
     const idx = this.recentTasks.findIndex((t) => t.id === task.id);
@@ -135502,6 +135994,73 @@ Usage: /model <model-id> or /model default`);
       }
     }
   }
+  /**
+   * After a task times out, keep watching the same Orca session until the turn
+   * settles, then push its final reply back to the same Feishu chat once.
+   * Bounded by LATE_REPLY_WINDOW_MS and cancelled on worker shutdown.
+   */
+  startLateReplyWatch(params) {
+    const controller = new AbortController();
+    this.lateWatchers.add(controller);
+    const replyInThread = params.chatType === "topic";
+    this.logs.info(
+      "pipeline",
+      `Task timed out; watching Orca session ${params.context.orcaSessionId} for a late reply (up to ${LATE_REPLY_WINDOW_MS / 6e4} min)`,
+      params.bot.id
+    );
+    void watchForLateReply(params.context, {
+      signal: controller.signal,
+      timeoutMs: LATE_REPLY_WINDOW_MS,
+      pollMs: LATE_REPLY_POLL_MS,
+      onLateReply: /* @__PURE__ */ __name(async (text) => {
+        await sendCardReply(params.client, {
+          chatId: params.chatId,
+          replyToMessageId: params.replyToMessageId,
+          replyInThread,
+          cardJson: buildReplyCard({
+            title: `${params.bot.name} \xB7 \u23F3 \u8FDF\u5230\u56DE\u590D`,
+            body: text,
+            status: "done",
+            footer: `${params.agentName} \xB7 \u4EFB\u52A1\u8D85\u65F6\u540E\u8865\u53D1`
+          })
+        });
+        await this.sessions.appendTurn({
+          botId: params.bot.id,
+          sessionKey: params.sessionKey,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          senderOpenId: params.senderOpenId,
+          userText: params.prompt,
+          assistantText: text,
+          maxHistoryTurns: params.maxHistoryTurns
+        });
+        try {
+          this.orca.panels.post("bridge.sessionsUpdated", {
+            botId: params.bot.id,
+            sessions: jsonClean(this.sessions.listByBot(params.bot.id))
+          });
+        } catch {
+        }
+        this.logs.info(
+          "pipeline",
+          `Delivered late reply (${text.length} chars) after timeout`,
+          params.bot.id
+        );
+      }, "onLateReply")
+    }).then((outcome) => {
+      if (outcome === "delivered") return;
+      this.logs.info("pipeline", `Late-reply watch ended: ${outcome}`, params.bot.id);
+    }).catch((err) => {
+      this.logs.warn(
+        "pipeline",
+        `Late-reply watch failed: ${err instanceof Error ? err.message : String(err)}`,
+        params.bot.id
+      );
+    }).finally(() => {
+      this.lateWatchers.delete(controller);
+    });
+  }
   async executeAgentTask(params) {
     const adapter = this.agents.getAdapter(params.agentId);
     if (!adapter) return;
@@ -135521,7 +136080,11 @@ Usage: /model <model-id> or /model default`);
     const startedAt = Date.now();
     const controller = new AbortController();
     const timeoutMs = params.bot.timeoutSec * 1e3;
-    const timeoutTimer = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     this.botManager.adjustActiveTasks(params.bot.id, 1);
     this.upsertTask({
       id: taskId,
@@ -135537,6 +136100,7 @@ Usage: /model <model-id> or /model default`);
     });
     let streamMessageId;
     let lastPatchAt = 0;
+    let lastStreamedText = "";
     let pendingPatchText = null;
     let patchInFlight = false;
     const flushPatch = /* @__PURE__ */ __name(async (text) => {
@@ -135590,6 +136154,7 @@ Usage: /model <model-id> or /model default`);
         orcaSurface: existingSession.orcaSurface
       } : void 0;
       const onStreamChunk = params.bot.replyStyle === "stream" ? (chunkText) => {
+        lastStreamedText = chunkText;
         if (Date.now() - lastPatchAt >= STREAM_PATCH_INTERVAL_MS) {
           void flushPatch(chunkText);
         } else {
@@ -135640,7 +136205,25 @@ Usage: /model <model-id> or /model default`);
       );
       const durationMs = Date.now() - startedAt;
       const stats = await this.botStore.recordTaskCompleted(params.bot.id, result.ok, durationMs);
-      const finalBody = result.ok ? result.text || "(Agent returned an empty response)" : `Task failed: ${result.error || "Unknown error"}`;
+      const willWatchLateReply = timedOut && !result.ok && Boolean(result.lateReply);
+      const timeoutNotice = willWatchLateReply ? "\n\n\u672C\u8F6E\u4EFB\u52A1\u5DF2\u8D85\u65F6\uFF0CBridge \u4F1A\u7EE7\u7EED\u5173\u6CE8\u8BE5\u4F1A\u8BDD\uFF1B\u5982\u679C Agent \u7A0D\u540E\u5B8C\u6210\uFF0C\u4F1A\u7528\u300C\u23F3 \u8FDF\u5230\u56DE\u590D\u300D\u8865\u53D1\u3002" : "";
+      const finalBody = result.ok ? result.text || "(Agent returned an empty response)" : `Task failed: ${result.error || "Unknown error"}${timeoutNotice}`;
+      if (willWatchLateReply && result.lateReply) {
+        this.startLateReplyWatch({
+          bot: params.bot,
+          client: params.client,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          replyToMessageId: params.replyToMessageId,
+          senderOpenId: params.senderOpenId,
+          sessionKey: params.sessionKey,
+          prompt: params.prompt,
+          agentName: adapter.displayName,
+          maxHistoryTurns: params.bot.maxHistoryTurns,
+          context: result.lateReply
+        });
+      }
       if (streamMessageId) {
         await patchCardMessage(
           params.client,
@@ -136251,6 +136834,13 @@ async function activate(orca) {
     }, "onRuntimeChange")
   });
   pipeline.attachBotManager(botManager);
+  const pushServer = new PushServer({
+    botStore,
+    sessions: sessionStore,
+    botManager,
+    logs
+  });
+  pushServer.start();
   const toBotView = /* @__PURE__ */ __name((id) => {
     const config = botStore.getConfig(id);
     if (!config) {
@@ -136482,6 +137072,8 @@ async function activate(orca) {
   activeTeardown = /* @__PURE__ */ __name(async () => {
     logs.info("worker", "Worker shutting down, closing Feishu sockets...");
     qrOnboarding.cancelAll();
+    pipeline.dispose();
+    await pushServer.stop();
     await botManager.stopAll();
   }, "activeTeardown");
 }
