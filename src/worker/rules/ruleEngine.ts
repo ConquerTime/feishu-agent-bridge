@@ -7,12 +7,9 @@ export interface RuleEvalResult {
 }
 
 export type BuiltinCommand =
-  | { kind: 'help' }
-  | { kind: 'reset' }
-  | { kind: 'status' }
-  | { kind: 'session'; selection: string }
-  | { kind: 'agent'; targetAgent: string }
-  | { kind: 'model'; targetModel: string }
+  | { kind: 'new' }
+  | { kind: 'stop' }
+  | { kind: 'start' }
 
 export function evaluateTriggerRules(bot: BotConfig, msg: ParsedFeishuMessage): RuleEvalResult {
   const { triggers } = bot
@@ -57,17 +54,9 @@ export function parseBuiltinCommand(text: string): BuiltinCommand | null {
   const trimmed = text.trim()
   if (!trimmed.startsWith('/')) return null
 
-  const parts = trimmed.split(/\s+/)
-  const cmd = parts[0]?.toLowerCase()
-  if (cmd === '/help') return { kind: 'help' }
-  if (cmd === '/reset') return { kind: 'reset' }
-  if (cmd === '/session') return { kind: 'session', selection: parts.slice(1).join(' ') }
-  if (cmd === '/status') return { kind: 'status' }
-  if (cmd === '/agent') {
-    return { kind: 'agent', targetAgent: (parts[1] ?? '').trim().toLowerCase() }
-  }
-  if (cmd === '/model') {
-    return { kind: 'model', targetModel: parts.slice(1).join(' ').trim() }
-  }
+  const cmd = trimmed.split(/\s+/)[0]?.toLowerCase()
+  if (cmd === '/new') return { kind: 'new' }
+  if (cmd === '/stop') return { kind: 'stop' }
+  if (cmd === '/start') return { kind: 'start' }
   return null
 }

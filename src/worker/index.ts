@@ -3,7 +3,8 @@ import '../shared/protocol'
 import type {
   BotView,
   BridgeSnapshot,
-  HostCapabilitiesReport
+  HostCapabilitiesReport,
+  OrcaAgentStatusChangedEvent
 } from '../shared/types'
 import {
   validateBotCreateInput,
@@ -63,12 +64,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const all = botStore.listConfigs()
     let online = 0
     let errored = 0
+    let reconnecting = false
     for (const cfg of all) {
       const st = botManager.getRuntime(cfg.id).state
       if (st === 'connected') online += 1
       if (st === 'error') errored += 1
+      if (st === 'reconnecting') reconnecting = true
     }
-    const tone = errored > 0 ? 'warning' : online > 0 ? 'success' : 'neutral'
+    const tone = errored > 0 ? 'danger' : reconnecting ? 'warning' : online > 0 ? 'success' : 'neutral'
     const text =
       all.length === 0
         ? 'Feishu: idle'
@@ -112,6 +115,29 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
   pushServer.start()
 
+  let agentStatusSub: { dispose(): void } | undefined
+  try {
+    agentStatusSub = orca.events?.on?.(
+      'agent.status.changed',
+      (event: OrcaAgentStatusChangedEvent) => {
+        const handler = (
+          pipeline as {
+            handleOrcaAgentStatusChanged?: (
+              evt: OrcaAgentStatusChangedEvent
+            ) => Promise<void> | void
+          }
+        ).handleOrcaAgentStatusChanged
+        if (typeof handler === 'function') {
+          void Promise.resolve(handler.call(pipeline, event)).catch((err) => {
+            logs.warn('worker', `Failed to handle agent.status.changed: ${String(err)}`)
+          })
+        }
+      }
+    )
+  } catch (err) {
+    logs.warn('worker', `Failed to subscribe to agent.status.changed: ${String(err)}`)
+  }
+
   const toBotView = (id: string): BotView => {
     const config = botStore.getConfig(id)
     if (!config) {
@@ -127,11 +153,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   orca.panels.handle('bridge.getState', async (): Promise<BridgeSnapshot> => {
     capabilities = await probeHostCapabilities(orca)
-    const { defaultCwd, workspaces } = await readWorkspaceDefaults(orca)
+    const { environments, defaultWorkspaceId, defaultCwd, workspaces } = await readWorkspaceDefaults(orca)
     return jsonClean({
       bots: botStore.listConfigs().map((c) => toBotView(c.id)),
       agents: agentRegistry.listCached(),
       capabilities,
+      environments,
+      defaultWorkspaceId,
       defaultCwd,
       workspaces,
       recentTasks: pipeline.listRecentTasks(),
@@ -142,9 +170,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   orca.panels.handle('bots.create', async (raw) => {
     const input = validateBotCreateInput(raw)
-    if (!input.agentId) {
-      input.agentId = agentRegistry.getDefaultAvailableId()
-    }
     const cached = getCachedBotIdentity(input.appId)
     if (!input.avatarDataUri && cached?.avatarDataUri) {
       input.avatarDataUri = cached.avatarDataUri
@@ -174,10 +199,32 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         Boolean(input.appSecret) ||
         input.verificationToken !== undefined ||
         input.encryptKey !== undefined)
-    if (updated.enabled && credsChanged) {
+    if (updated.enabled && (credsChanged || !before?.enabled)) {
       void botManager.startBot(updated.id)
     } else if (!updated.enabled) {
-      await botManager.stopBot(updated.id)
+      botManager.stopBot(updated.id)
+    }
+    if (
+      before &&
+      (before.environment !== updated.environment ||
+        before.workspaceId !== updated.workspaceId ||
+        before.agentId !== updated.agentId)
+    ) {
+      await sessionStore.clearAllOrcaBindingsForBot(updated.id)
+      orca.panels.post('bridge.sessionsUpdated', {
+        botId: updated.id,
+        sessions: jsonClean(sessionStore.listByBot(updated.id))
+      })
+    }
+    if (
+      before &&
+      (before.systemPrompt !== updated.systemPrompt || before.contextDir !== updated.contextDir)
+    ) {
+      await sessionStore.resetContextSyncForBot(updated.id)
+      orca.panels.post('bridge.sessionsUpdated', {
+        botId: updated.id,
+        sessions: jsonClean(sessionStore.listByBot(updated.id))
+      })
     }
     logs.info('bots', `Updated bot "${updated.name}"`, updated.id)
     const bot = jsonClean(toBotView(updated.id))
@@ -189,7 +236,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('bots.delete', async (raw) => {
     const { id } = validateIdInput(raw)
     const existing = botStore.getConfig(id)
-    await botManager.stopBot(id)
+    botManager.stopBot(id)
     await sessionStore.clear(id)
     pipeline.clearHistory(id)
     await botStore.delete(id)
@@ -205,7 +252,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (enabled) {
       void botManager.startBot(id)
     } else {
-      await botManager.stopBot(id)
+      botManager.stopBot(id)
     }
     logs.info('bots', `Bot ${enabled ? 'enabled' : 'disabled'}`, id)
     const bot = jsonClean(toBotView(id))
@@ -374,10 +421,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   activeTeardown = async () => {
     logs.info('worker', 'Worker shutting down, closing Feishu sockets...')
+    try {
+      agentStatusSub?.dispose()
+    } catch {
+      // Ignore
+    }
     qrOnboarding.cancelAll()
     pipeline.dispose()
     await pushServer.stop()
-    await botManager.stopAll()
+    botManager.stopAll()
   }
 }
 

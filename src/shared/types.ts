@@ -2,6 +2,8 @@ export type FeishuDomain = 'feishu' | 'lark'
 
 export type FeishuChatType = 'p2p' | 'group' | 'topic'
 
+export type ReplyFormat = 'card' | 'markdown' | 'text'
+
 export type ReplyStyle = 'stream' | 'once'
 
 export type SafetyMode = 'read-only' | 'confirm' | 'full'
@@ -48,13 +50,31 @@ export interface BotConfig {
   enabled: boolean
   /** Multi-line Markdown System Prompt. */
   systemPrompt: string
-  /** Selected AgentAdapter id (e.g. 'claude', 'codex', 'pi', 'gemini'). */
+  /** Selected AgentAdapter id; empty string ('') means inherit target Orca workspace's default agent. */
   agentId: string
   /** Optional model override passed to the Agent CLI (empty = CLI default). */
   model: string
-  /** Working directory for agent execution; empty means current Orca workspace. */
+  /** Orca execution environment ('local' or remote/SSH environment id/name). */
+  environment: string
+  /** Exact Orca workspace / worktree ID (distinguishes multiple workspaces under the same path); empty = active workspace. */
+  workspaceId: string
+  /** Working directory fallback; derived automatically from the bound Orca workspace. */
   cwd: string
+  /** Optional directory containing business rules (AGENTS.md / CLAUDE.md / .feishu-rules.md). */
+  contextDir: string
   triggers: BotTriggerRules
+  /** Message format sent back to Feishu ('card' | 'markdown' | 'text'). */
+  replyFormat: ReplyFormat
+  /** Add a temporary "working" reaction to the user's message; removed when the task ends. */
+  reactionEnabled: boolean
+  /** Proactively push Orca agent blocked/done alerts to Feishu. */
+  proactiveAlerts: boolean
+  /** Automatically fetch recent group/topic messages as context on @mention. */
+  autoFetchThreadContext: boolean
+  /** Maximum messages requested for recent chat context; omitted in older configs. */
+  chatContextMessageLimit?: number
+  /** Automatically publish long replies as an Orca Artifact link. */
+  autoArtifactOnLongReply: boolean
   replyStyle: ReplyStyle
   safetyMode: SafetyMode
   /** Max single task duration in seconds (10..600). */
@@ -114,8 +134,17 @@ export interface BotCreateInput {
   systemPrompt?: string
   agentId?: string
   model?: string
+  environment?: string
+  workspaceId?: string
   cwd?: string
+  contextDir?: string
   triggers?: Partial<BotTriggerRules>
+  replyFormat?: ReplyFormat
+  reactionEnabled?: boolean
+  proactiveAlerts?: boolean
+  autoFetchThreadContext?: boolean
+  chatContextMessageLimit?: number
+  autoArtifactOnLongReply?: boolean
   replyStyle?: ReplyStyle
   safetyMode?: SafetyMode
   timeoutSec?: number
@@ -139,8 +168,17 @@ export interface BotUpdateInput {
   systemPrompt?: string
   agentId?: string
   model?: string
+  environment?: string
+  workspaceId?: string
   cwd?: string
+  contextDir?: string
   triggers?: Partial<BotTriggerRules>
+  replyFormat?: ReplyFormat
+  reactionEnabled?: boolean
+  proactiveAlerts?: boolean
+  autoFetchThreadContext?: boolean
+  chatContextMessageLimit?: number
+  autoArtifactOnLongReply?: boolean
   replyStyle?: ReplyStyle
   safetyMode?: SafetyMode
   timeoutSec?: number
@@ -231,6 +269,9 @@ export interface SessionRecord {
   chatType: FeishuChatType
   threadId?: string
   senderOpenId?: string
+  paused?: boolean
+  /** Whether this Orca session has already received the bot role/context block. */
+  contextSynced?: boolean
   agentIdOverride?: string
   modelOverride?: string
   /** Linked Orca session UUID so Feishu turns appear live inside Orca's workspace UI. */
@@ -278,23 +319,69 @@ export interface HostCapabilitiesReport {
   secretsProtection: 'os-keyring' | 'unavailable' | 'unknown'
 }
 
-export interface WorkspaceOption {
+export interface OrcaEnvironmentOption {
+  /** 'local' or remote Orca environment name/id accepted by `orca ... --environment`. */
   id: string
+  /** Human-readable display name (e.g. 'local' or 'evan'). */
   name: string
+  kind: 'local' | 'ssh' | 'remote'
+  connected: boolean
+}
+
+export interface WorkspaceOption {
+  /** Exact Orca workspace id: `<repo-id>::<path>` for worktrees, `folder:<uuid>` for folder workspaces. */
+  id: string
+  /** Orca execution environment this workspace belongs to ('local' or remote env name/id). */
+  environment?: string
+  /** Selector accepted by `orca ... --worktree` (e.g. `id:<repo-id>::<path>` / `folder:<uuid>`). */
+  selector?: string
+  name: string
+  project?: string | null
+  /** Orca Bot name when this workspace is a Bot Home (e.g. 'iServer'). */
+  bot?: string | null
   path: string
   branch: string | null
+  kind?: 'worktree' | 'folder'
+  hostId?: string | null
+  /** Agent the workspace was created with, or the first agent currently open in it. */
+  defaultAgentId?: string
+  isActive?: boolean
+}
+
+export interface OrcaAgentStatusChangedEvent {
+  workspaceId: string | null
+  workspaceListId?: string
+  paneKey: string
+  terminalId?: string
+  title?: string
+  state: 'working' | 'blocked' | 'waiting' | 'done'
+  receivedAt: number
+  mainAgent?: {
+    state: 'working' | 'blocked' | 'waiting' | 'done'
+    outcome?: 'success' | 'failure' | 'cancellation' | 'superseded' | 'interruption' | 'unconfirmed'
+    stateStartedAt: number
+  }
+  sessionId?: string
 }
 
 export interface BridgeSnapshot {
   bots: BotView[]
   agents: AgentInfo[]
   capabilities: HostCapabilitiesReport
+  environments: OrcaEnvironmentOption[]
+  defaultWorkspaceId: string
   defaultCwd: string
   workspaces: WorkspaceOption[]
   recentTasks: TaskHistoryItem[]
   sessions: SessionRecord[]
   logs: LogEntry[]
 }
+
+export const DEFAULT_TASK_TIMEOUT_SEC = 600
+export const MIN_TASK_TIMEOUT_SEC = 10
+export const MAX_TASK_TIMEOUT_SEC = 3600
+export const DEFAULT_CHAT_CONTEXT_MESSAGE_LIMIT = 50
+export const MAX_CHAT_CONTEXT_MESSAGE_LIMIT = 50
 
 export const DEFAULT_TRIGGER_RULES: BotTriggerRules = {
   replyAllP2P: true,

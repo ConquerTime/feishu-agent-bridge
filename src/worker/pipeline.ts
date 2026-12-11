@@ -1,19 +1,36 @@
 import { randomUUID } from 'node:crypto'
 import type * as Lark from '@larksuiteoapi/node-sdk'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { BotConfig, FeishuChatType, TaskHistoryItem } from '../shared/types'
-import { listSelectableChats, watchForLateReply } from './agents/orcaSessionRunner'
+import type {
+  BotConfig,
+  FeishuChatType,
+  OrcaAgentStatusChangedEvent,
+  ReplyFormat,
+  TaskHistoryItem
+} from '../shared/types'
 import type { AgentRegistry } from './agents/adapters'
-import type { LateReplyContext } from './agents/types'
+import { shareOrcaArtifact } from './agents/orcaArtifacts'
+import { listSelectableChats, watchForLateReply } from './agents/orcaSessionRunner'
+import type { AgentProcessStep, AgentStreamUpdate, LateReplyContext } from './agents/types'
 import type { CardActionPayload, CardActionResponse, FeishuBotManager } from './feishu/botManager'
 import {
   buildConfirmCard,
+  buildProactiveAlertCard,
   buildReplyCard,
-  patchCardMessage,
   sendCardReply,
-  sendTextReply
+  sendMarkdownBubbleReply,
+  sendPlainTextBubbleReply,
+  sendTextReply,
+  StreamingCardSession
 } from './feishu/cardBuilder'
+import { fetchRecentChatContext } from './feishu/contextFetcher'
+import { extractAiFollowUps, pushFeishuFollowUps } from './feishu/followUp'
 import type { ParsedFeishuMessage } from './feishu/messageParser'
+import { enrichIncomingMessage } from './feishu/multimodal'
+import {
+  extractAndUploadAgentMedia,
+  type UploadedReplyImage
+} from './feishu/outboundMedia'
 import { evaluateTriggerRules, isBotAdmin, parseBuiltinCommand } from './rules/ruleEngine'
 import { makeSessionKey, type SessionStore } from './session/sessionStore'
 import type { BotStore } from './store/botStore'
@@ -31,14 +48,34 @@ interface PendingConfirmation {
   sessionKey: string
   agentId: string
   model?: string
+  workspaceId?: string
+  workspaceSelector?: string
+  workspaceName?: string
   cwd: string
   prompt: string
+  recentChatContext?: string
+  voiceTranscript?: string
+  mergedCount?: number
+  hasImages?: boolean
+  isMergeForward?: boolean
   createdAt: number
   taskId: string
 }
 
+interface WorkingReaction {
+  messageId: string
+  reactionId: string
+  emojiType: string
+}
+
+interface ActiveChatExecution {
+  controller: AbortController
+  stoppedByUser: boolean
+  taskId: string
+  reaction?: WorkingReaction
+}
+
 const CONFIRM_TTL_MS = 5 * 60 * 1000
-const STREAM_PATCH_INTERVAL_MS = 850
 const MAX_TASK_HISTORY = 50
 /** How long a timed-out turn is still watched for its eventual final reply. */
 const LATE_REPLY_WINDOW_MS = 30 * 60 * 1000
@@ -48,8 +85,66 @@ function jsonClean<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+/** Sends a non-card reply in the bot's configured format. */
+async function sendBubbleReply(params: {
+  format: ReplyFormat
+  client: Lark.Client
+  chatId: string
+  replyToMessageId?: string
+  replyInThread?: boolean
+  text: string
+  voiceTranscript?: string
+  mergedCount?: number
+  images?: UploadedReplyImage[]
+}): Promise<string | undefined> {
+  if (params.format === 'markdown') {
+    return sendMarkdownBubbleReply(params.client, {
+      chatId: params.chatId,
+      replyToMessageId: params.replyToMessageId,
+      replyInThread: params.replyInThread,
+      markdown: params.text,
+      voiceTranscript: params.voiceTranscript,
+      mergedCount: params.mergedCount,
+      images: params.images
+    })
+  }
+  if (params.format === 'text') {
+    return sendPlainTextBubbleReply(params.client, {
+      chatId: params.chatId,
+      replyToMessageId: params.replyToMessageId,
+      replyInThread: params.replyInThread,
+      text: params.text,
+      voiceTranscript: params.voiceTranscript,
+      images: params.images
+    })
+  }
+  return undefined
+}
+
+/**
+ * Builds the one-time role/business-context block for an Orca session.
+ * Large business context should live in files under `contextDir`; this block
+ * only points at them so the agent reads what it needs instead of us pasting
+ * a huge prompt on every turn.
+ */
+function buildContextPrompt(bot: BotConfig): string {
+  const parts: string[] = []
+  if (bot.systemPrompt?.trim()) {
+    parts.push(
+      `[BOT_ROLE_AND_RULES]\n${bot.systemPrompt.trim()}\n[/BOT_ROLE_AND_RULES]`
+    )
+  }
+  if (bot.contextDir?.trim()) {
+    parts.push(
+      `[BUSINESS_CONTEXT]\nBefore acting, read and follow the rules in ${bot.contextDir.trim()} ` +
+        '(AGENTS.md / CLAUDE.md / .feishu-rules.md). Read only what this task needs; do not dump the whole directory.\n[/BUSINESS_CONTEXT]'
+    )
+  }
+  return parts.join('\n\n')
+}
+
 export class MessagePipeline {
-  private readonly runningChats = new Set<string>()
+  private readonly runningChats = new Map<string, ActiveChatExecution>()
   private readonly pendingConfirms = new Map<string, PendingConfirmation>()
   private readonly recentTasks: TaskHistoryItem[] = []
   private readonly lateWatchers = new Set<AbortController>()
@@ -59,6 +154,7 @@ export class MessagePipeline {
   private readonly agents: AgentRegistry
   private readonly logs: LogStore
   private botManager!: FeishuBotManager
+  private reactionWarned = false
 
   constructor(params: {
     orca: OrcaWorkerApi
@@ -146,88 +242,85 @@ export class MessagePipeline {
     }
 
     const sessionKey = makeSessionKey(msg.chatType, msg.chatId, msg.senderOpenId, msg.threadId)
-    const text = msg.cleanText.trim()
     const replyInThread = msg.chatType === 'topic'
+    const directText = msg.cleanText.trim()
 
-    // Log metadata only — never log full user message content
     this.logs.info(
       'pipeline',
-      `Accepted ${msg.chatType} msg (${msg.messageType}, ${text.length} chars, session=${sessionKey})`,
+      `Accepted ${msg.chatType} msg (${msg.messageType}, text=${directText.length}c, att=${msg.attachments.length}, session=${sessionKey})`,
       bot.id
     )
 
-    if (!text) {
+    // 1. Check slash commands immediately (/new, /stop, /start) — works even while a task is running!
+    const fastCmd = parseBuiltinCommand(directText)
+    if (fastCmd) {
+      await this.handleBuiltinCommand(bot, client, msg, sessionKey, fastCmd)
+      return
+    }
+
+    // 2. Check if this session was paused via /stop
+    const existingSession = this.sessions.get(bot.id, sessionKey)
+    if (existingSession?.paused && msg.messageType !== 'audio') {
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
         replyInThread,
-        text: 'Please send a text or rich-text message.'
+        text: '⏸️ 当前会话已暂停，发送 /start 即可恢复对话。'
       })
       return
     }
 
-    const builtin = parseBuiltinCommand(text)
-    if (builtin) {
-      await this.handleBuiltinCommand(bot, client, msg, sessionKey, builtin)
-      return
+    // 3. Enrich multimodal payload (images, voice ASR, merge_forward chat records, files)
+    const enriched = await enrichIncomingMessage({
+      client,
+      botId: bot.id,
+      msg,
+      logs: this.logs
+    })
+
+    // Support spoken "/new", "/stop", "/start" from voice messages
+    if (enriched.voiceTranscript) {
+      const voiceCmd = parseBuiltinCommand(enriched.voiceTranscript)
+      if (voiceCmd) {
+        await this.handleBuiltinCommand(bot, client, msg, sessionKey, voiceCmd)
+        return
+      }
     }
 
-    const session = this.sessions.get(bot.id, sessionKey)
-    const agentId = session?.agentIdOverride || bot.agentId || this.agents.getDefaultAvailableId()
-    const effectiveModel = session?.modelOverride ?? (bot.model.trim() || undefined)
-    const adapter = this.agents.getAdapter(agentId)
-    if (!adapter) {
+    if (existingSession?.paused) {
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
         replyInThread,
-        text: `Configured agent "${agentId}" is not available. Please check plugin settings.`
+        text: '⏸️ 当前会话已暂停，发送 /start 即可恢复对话。'
       })
       return
     }
 
-    const runtime = this.botManager.getRuntime(bot.id)
-    if (runtime.activeTasks >= bot.maxConcurrency) {
+    const promptText = enriched.promptText.trim()
+    if (!promptText) {
+      const warnHint = enriched.warnings.length > 0 ? `\n${enriched.warnings.join('\n')}` : ''
       await sendTextReply(client, {
         chatId: msg.chatId,
         replyToMessageId: msg.messageId,
         replyInThread,
-        text: `Bot is currently busy (${runtime.activeTasks}/${bot.maxConcurrency} tasks running). Please try again shortly.`
+        text: `请发送文字、图片截图、语音消息或合并转发聊天记录。${warnHint}`
       })
       return
     }
 
-    let cwd = bot.cwd.trim()
-    if (!cwd) {
-      const ws = await readWorkspaceDefaults(this.orca)
-      cwd = ws.defaultCwd
-    }
-
-    if (this.isChatBusy(bot.id, sessionKey)) {
-      await sendTextReply(client, {
-        chatId: msg.chatId,
-        replyToMessageId: msg.messageId,
-        replyInThread,
-        text: 'This chat already has a pending or running task.'
-      })
-      return
-    }
-    if (bot.safetyMode === 'confirm') {
-      await this.requestUserConfirmation({
-        bot,
+    let recentChatContext: string | undefined
+    if (bot.autoFetchThreadContext !== false && msg.chatType !== 'p2p') {
+      recentChatContext = await fetchRecentChatContext({
         client,
-        msg,
-        sessionKey,
-        agentId,
-        agentName: adapter.displayName,
-        model: effectiveModel,
-        cwd,
-        prompt: text
+        chatId: msg.chatId,
+        threadId: msg.threadId,
+        currentMessageId: msg.messageId,
+        limit: bot.chatContextMessageLimit
       })
-      return
     }
 
-    await this.executeAgentTask({
+    await this.dispatchPrompt({
       bot,
       client,
       chatId: msg.chatId,
@@ -236,26 +329,267 @@ export class MessagePipeline {
       replyToMessageId: msg.messageId,
       senderOpenId: msg.senderOpenId,
       sessionKey,
-      agentId,
+      prompt: promptText,
+      recentChatContext,
+      voiceTranscript: enriched.voiceTranscript,
+      mergedCount: enriched.mergedCount,
+      hasImages: enriched.downloadedImages.length > 0,
+      isMergeForward: msg.isMergeForward
+    })
+  }
+
+  private async dispatchPrompt(params: {
+    bot: BotConfig
+    client: Lark.Client
+    chatId: string
+    chatType: FeishuChatType
+    threadId?: string
+    replyToMessageId?: string
+    senderOpenId: string
+    sessionKey: string
+    prompt: string
+    recentChatContext?: string
+    voiceTranscript?: string
+    mergedCount?: number
+    hasImages?: boolean
+    isMergeForward?: boolean
+  }): Promise<void> {
+    const { bot, client, sessionKey } = params
+    const replyInThread = params.chatType === 'topic'
+
+    const session = this.sessions.get(bot.id, sessionKey)
+    const agentId = session?.agentIdOverride ?? bot.agentId ?? ''
+    const effectiveModel = session?.modelOverride ?? (bot.model.trim() || undefined)
+    const adapter = this.agents.getAdapter(agentId)
+    if (!adapter) {
+      await sendTextReply(client, {
+        chatId: params.chatId,
+        replyToMessageId: params.replyToMessageId,
+        replyInThread,
+        text: agentId
+          ? `配置的智能体 "${agentId}" 当前不可用，请在插件面板检查设置。`
+          : '本机暂未检测到已启用的 Orca 智能体，请在 Orca Settings → Agents 中开启。'
+      })
+      return
+    }
+
+    const runtime = this.botManager.getRuntime(bot.id)
+    if (runtime.activeTasks >= bot.maxConcurrency) {
+      await sendTextReply(client, {
+        chatId: params.chatId,
+        replyToMessageId: params.replyToMessageId,
+        replyInThread,
+        text: `当前机器人任务繁忙（${runtime.activeTasks}/${bot.maxConcurrency} 运行中），请稍后再试或发 /stop 终止当前任务。`
+      })
+      return
+    }
+
+    const wsInfo = await readWorkspaceDefaults(this.orca)
+    const botEnv = bot.environment?.trim() || 'local'
+    const envWorkspaces = wsInfo.workspaces.filter((w) => (w.environment || 'local') === botEnv)
+    const workspaceId = bot.workspaceId.trim()
+    const matchedWs = workspaceId
+      ? envWorkspaces.find((w) => w.id === workspaceId)
+      : envWorkspaces.find((w) => w.id === wsInfo.defaultWorkspaceId) ?? envWorkspaces[0]
+
+    // A bound workspace that disappeared must fail loudly. Falling back to the
+    // active directory would silently run in the wrong workspace.
+    if (workspaceId && !matchedWs) {
+      await sendTextReply(client, {
+        chatId: params.chatId,
+        replyToMessageId: params.replyToMessageId,
+        replyInThread,
+        text: `绑定的 Orca 工作区当前不可用（${botEnv} / ${workspaceId}）。请在面板「Agent 与触发」中确认服务器已连接并重新选择工作区。`
+      })
+      return
+    }
+
+    const cwd = matchedWs?.path || bot.cwd.trim() || wsInfo.defaultCwd
+    // Inherit the workspace's creation-time agent unless the bot explicitly
+    // overrides it.
+    const inheritedAgent =
+      matchedWs?.defaultAgentId && (botEnv !== 'local' || this.agents.getAdapter(matchedWs.defaultAgentId))
+        ? matchedWs.defaultAgentId
+        : ''
+    const resolvedAgentHint =
+      agentId || inheritedAgent || this.agents.getDefaultAvailableId()
+    const agentLabel = this.agents.displayNameOf(resolvedAgentHint)
+
+    if (this.isChatBusy(bot.id, sessionKey)) {
+      await sendTextReply(client, {
+        chatId: params.chatId,
+        replyToMessageId: params.replyToMessageId,
+        replyInThread,
+        text: '当前会话已有任务正在运行或等待确认（可发送 /stop 立即中止）。'
+      })
+      return
+    }
+
+    if (bot.safetyMode === 'confirm' && params.replyToMessageId) {
+      await this.requestUserConfirmation({
+        bot,
+        client,
+        chatId: params.chatId,
+        chatType: params.chatType,
+        threadId: params.threadId,
+        replyToMessageId: params.replyToMessageId,
+        senderOpenId: params.senderOpenId,
+        sessionKey,
+        agentId: resolvedAgentHint,
+        agentName: agentLabel,
+        model: effectiveModel,
+        workspaceId,
+        workspaceSelector: matchedWs?.selector,
+        workspaceName: matchedWs?.name,
+        cwd,
+        prompt: params.prompt,
+        recentChatContext: params.recentChatContext,
+        voiceTranscript: params.voiceTranscript,
+        mergedCount: params.mergedCount,
+        hasImages: params.hasImages,
+        isMergeForward: params.isMergeForward
+      })
+      return
+    }
+
+    await this.executeAgentTask({
+      bot,
+      client,
+      chatId: params.chatId,
+      chatType: params.chatType,
+      threadId: params.threadId,
+      replyToMessageId: params.replyToMessageId,
+      senderOpenId: params.senderOpenId,
+      sessionKey,
+      agentId: resolvedAgentHint,
       model: effectiveModel,
+      workspaceId,
+      workspaceSelector: matchedWs?.selector,
+      workspaceName: matchedWs?.name,
       cwd,
-      prompt: text
+      prompt: params.prompt,
+      recentChatContext: params.recentChatContext,
+      voiceTranscript: params.voiceTranscript,
+      mergedCount: params.mergedCount,
+      hasImages: params.hasImages,
+      isMergeForward: params.isMergeForward
     })
   }
 
   isChatBusy(botId: string, sessionKey?: string): boolean {
     this.pruneExpiredConfirms()
     const prefix = `${botId}::`
-    return (sessionKey ? this.runningChats.has(prefix + sessionKey) : [...this.runningChats].some(k => k.startsWith(prefix))) ||
-      [...this.pendingConfirms.values()].some(p => p.botId === botId && (!sessionKey || p.sessionKey === sessionKey))
+    const hasRunning = sessionKey
+      ? this.runningChats.has(prefix + sessionKey)
+      : [...this.runningChats.keys()].some((k) => k.startsWith(prefix))
+    return (
+      hasRunning ||
+      [...this.pendingConfirms.values()].some(
+        (p) => p.botId === botId && (!sessionKey || p.sessionKey === sessionKey)
+      )
+    )
+  }
+
+  private cancelChatActivity(botId: string, sessionKey: string): boolean {
+    let cancelledAny = false
+    const chatKey = `${botId}::${sessionKey}`
+    const running = this.runningChats.get(chatKey)
+    if (running) {
+      running.stoppedByUser = true
+      running.controller.abort()
+      cancelledAny = true
+    }
+    for (const [token, pending] of this.pendingConfirms.entries()) {
+      if (pending.botId === botId && pending.sessionKey === sessionKey) {
+        this.pendingConfirms.delete(token)
+        this.upsertTask({
+          id: pending.taskId,
+          botId,
+          sessionKey: pending.sessionKey,
+          chatType: pending.chatType,
+          threadId: pending.threadId,
+          agentId: pending.agentId,
+          status: 'cancelled',
+          durationMs: Date.now() - pending.createdAt,
+          createdAt: pending.createdAt,
+          promptPreview: `[Stopped] ${pending.prompt.length} chars`
+        })
+        cancelledAny = true
+      }
+    }
+    return cancelledAny
+  }
+
+  /**
+   * Adds a short-lived "working" reaction to the user's message. Feishu emoji
+   * names differ per client/version, so try the common working emojis in order.
+   * Failure is non-fatal: the task must never be blocked by a missing reaction.
+   */
+  private async addWorkingReaction(
+    bot: BotConfig,
+    client: Lark.Client,
+    messageId: string | undefined
+  ): Promise<WorkingReaction | null> {
+    if (bot.reactionEnabled === false || !messageId) return null
+    for (const emojiType of ['OnIt', 'EYES', 'THUMBSUP']) {
+      try {
+        const res = await client.im.v1.messageReaction.create({
+          path: { message_id: messageId },
+          data: { reaction_type: { emoji_type: emojiType } }
+        })
+        const reactionId = res?.data?.reaction_id
+        if (reactionId) return { messageId, reactionId, emojiType }
+      } catch (err) {
+        if (!this.reactionWarned && emojiType === 'THUMBSUP') {
+          this.reactionWarned = true
+          this.logs.info(
+            'feishu',
+            `Message reactions unavailable; continuing without them (${String(err)})`,
+            bot.id
+          )
+        }
+      }
+    }
+    return null
+  }
+
+  private async removeWorkingReaction(
+    client: Lark.Client,
+    reaction: WorkingReaction | undefined
+  ): Promise<void> {
+    if (!reaction) return
+    try {
+      await client.im.v1.messageReaction.delete({
+        path: { message_id: reaction.messageId, reaction_id: reaction.reactionId }
+      })
+    } catch {
+      // The reaction may already be gone (message recalled, permissions, etc.).
+    }
   }
 
   async sessionOptions(bot: BotConfig, sessionKey: string) {
     const rec = this.sessions.get(bot.id, sessionKey)
-    const agent = rec?.agentIdOverride || bot.agentId || this.agents.getDefaultAvailableId()
-    const cwd = bot.cwd.trim() || (await readWorkspaceDefaults(this.orca)).defaultCwd
-    const chats = await listSelectableChats(cwd, agent)
-    return chats.filter(c => !this.sessions.isBoundElsewhere(c.id, bot.id, sessionKey))
+    const wsInfo = await readWorkspaceDefaults(this.orca)
+    const botEnv = bot.environment?.trim() || 'local'
+    const envWorkspaces = wsInfo.workspaces.filter((w) => (w.environment || 'local') === botEnv)
+    const workspaceId = bot.workspaceId.trim()
+    const matchedWs = workspaceId
+      ? envWorkspaces.find((w) => w.id === workspaceId)
+      : envWorkspaces.find((w) => w.id === wsInfo.defaultWorkspaceId) ?? envWorkspaces[0]
+    const cwd = matchedWs?.path || bot.cwd.trim() || wsInfo.defaultCwd
+    const inheritedAgent =
+      matchedWs?.defaultAgentId && this.agents.getAdapter(matchedWs.defaultAgentId)
+        ? matchedWs.defaultAgentId
+        : ''
+    const agent = rec?.agentIdOverride ?? bot.agentId ?? inheritedAgent
+    const chats = await listSelectableChats(
+      workspaceId || undefined,
+      cwd,
+      agent || undefined,
+      matchedWs?.selector,
+      botEnv
+    )
+    return chats.filter((c) => !this.sessions.isBoundElsewhere(c.id, bot.id, sessionKey))
   }
 
   async selectSession(
@@ -266,14 +600,18 @@ export class MessagePipeline {
     id: string | null,
     threadId?: string
   ) {
-    if (id !== null && !(await this.sessionOptions(bot, sessionKey)).some(c => c.id === id)) {
+    if (id !== null && !(await this.sessionOptions(bot, sessionKey)).some((c) => c.id === id)) {
       throw new Error('Select an idle Orca Chat in this workspace for the configured agent.')
     }
-    if (this.isChatBusy(bot.id, sessionKey)) throw new Error('Finish or cancel the current task before switching sessions.')
+    if (this.isChatBusy(bot.id, sessionKey)) {
+      throw new Error('Finish or cancel the current task before switching sessions.')
+    }
     if (id === null) {
       await this.sessions.clearOrcaBinding(bot.id, sessionKey)
     } else {
-      if (this.sessions.isBoundElsewhere(id, bot.id, sessionKey)) throw new Error('Session already in use by another chat.')
+      if (this.sessions.isBoundElsewhere(id, bot.id, sessionKey)) {
+        throw new Error('Session already in use by another chat.')
+      }
       await this.sessions.bindOrcaSession({
         botId: bot.id,
         sessionKey,
@@ -285,7 +623,10 @@ export class MessagePipeline {
         orcaSurface: 'chat'
       })
     }
-    this.orca.panels.post('bridge.sessionsUpdated', { botId: bot.id, sessions: jsonClean(this.sessions.listByBot(bot.id)) })
+    this.orca.panels.post('bridge.sessionsUpdated', {
+      botId: bot.id,
+      sessions: jsonClean(this.sessions.listByBot(bot.id))
+    })
   }
 
   private async handleBuiltinCommand(
@@ -304,151 +645,153 @@ export class MessagePipeline {
         text
       })
 
-    if (cmd.kind === 'help') {
-      const helpText = [
-        `${bot.name} — Available Commands:`,
-        '/help — Show this help message',
-        '/session new — Start a new Orca session on the next message',
-        '/session list | /session <id> — Choose an open Orca Chat (admin DM only)',
-        '/reset — Clear conversation history for this chat',
-        '/status — Show bot connection, active agent, model & safety mode',
-        '/agent <name> — Switch active agent for this chat (admins only)',
-        '/model <name|default> — Override model for this chat (admins only)'
-      ].join('\n')
-      await reply(helpText)
+    if (cmd.kind === 'stop') {
+      const stoppedTask = this.cancelChatActivity(bot.id, sessionKey)
+      if (stoppedTask) {
+        await reply('🛑 已立即停止当前任务。你可以直接发送新内容继续对话，或发送 /new 开启新会话。')
+      } else {
+        await this.sessions.setPaused(
+          bot.id,
+          sessionKey,
+          msg.chatId,
+          msg.chatType,
+          true,
+          msg.threadId,
+          msg.senderOpenId
+        )
+        this.orca.panels.post('bridge.sessionsUpdated', {
+          botId: bot.id,
+          sessions: jsonClean(this.sessions.listByBot(bot.id))
+        })
+        await reply('⏸️ 当前会话已暂停自动响应，发送 /start 即可随时恢复。')
+      }
       return
     }
 
-    if (cmd.kind === 'session') {
-      try {
-        if (cmd.selection === 'new') {
-          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, null, msg.threadId)
-          await reply('下一条消息将在 Orca 新开会话，原会话不会删除。')
-        } else if (!isBotAdmin(bot, msg.senderOpenId) || msg.chatType !== 'p2p') {
-          await reply('仅管理员私聊可列出或选择已有 Orca 会话。群聊或群话题请在本机插件面板选择。')
-        } else if (!cmd.selection || cmd.selection === 'list') {
-          const options = await this.sessionOptions(bot, sessionKey)
-          await reply(['使用 /session new 新开，或 /session <完整 ID> 续聊。',
-            ...options.map(o => `${o.title} · ${o.id}`), ...(options.length ? [] : ['当前没有可选的空闲 Chat。'])].join('\n'))
-        } else {
-          await this.selectSession(bot, sessionKey, msg.chatId, msg.chatType, cmd.selection, msg.threadId)
-          await reply(`下一条消息将续聊 Orca 会话 ${cmd.selection}。`)
-        }
-      } catch (err) { await reply(err instanceof Error ? err.message : String(err)) }
-      return
-    }
-    if (cmd.kind !== 'status' && this.isChatBusy(bot.id, sessionKey)) {
-      await reply('Finish or cancel the current task before changing this chat.')
-      return
-    }
-    if (cmd.kind === 'reset') {
-      await this.sessions.clear(bot.id, sessionKey)
-      this.orca.panels.post('bridge.sessionsUpdated', {
-        botId: bot.id,
-        sessions: jsonClean(this.sessions.listByBot(bot.id))
-      })
-      await reply('Conversation context has been cleared.')
-      return
-    }
-
-    if (cmd.kind === 'status') {
-      const rec = this.sessions.get(bot.id, sessionKey)
-      const activeAgent = rec?.agentIdOverride || bot.agentId || this.agents.getDefaultAvailableId()
-      const activeModel = rec?.modelOverride || bot.model.trim() || '(CLI default)'
-      const rt = this.botManager.getRuntime(bot.id)
-      const st = this.botStore.getStats(bot.id)
-      const statusText = [
-        `Bot: ${bot.name} (${rt.state})`,
-        `Chat kind: ${msg.chatType}${msg.threadId ? ` (${msg.threadId})` : ''}`,
-        `Agent: ${activeAgent}`,
-        `Model: ${activeModel}`,
-        `Safety mode: ${bot.safetyMode}`,
-        `Active tasks: ${rt.activeTasks}/${bot.maxConcurrency}`,
-        `Orca session: ${rec?.orcaSessionId || '(new on next message)'}`,
-        `Session turns: ${Math.floor((rec?.turns.length ?? 0) / 2)}/${bot.maxHistoryTurns}`,
-        `Today messages: ${st.todayMessages}`
-      ].join('\n')
-      await reply(statusText)
-      return
-    }
-
-    if (cmd.kind === 'agent') {
-      if (!isBotAdmin(bot, msg.senderOpenId)) {
-        await reply('Permission denied: only configured bot admins can switch agents.')
-        return
-      }
-      const list = this.agents.listCached()
-      if (!cmd.targetAgent) {
-        const available = list
-          .map((a) => `- ${a.id} (${a.available ? 'available' : 'unavailable'})`)
-          .join('\n')
-        await reply(`Usage: /agent <name>\nDetected agents:\n${available}`)
-        return
-      }
-      const found = list.find((a) => a.id === cmd.targetAgent && a.available)
-      if (!found) {
-        await reply(`Agent "${cmd.targetAgent}" is not available on this host.`)
-        return
-      }
-      await this.sessions.setAgentOverride(
+    if (cmd.kind === 'new') {
+      this.cancelChatActivity(bot.id, sessionKey)
+      await this.sessions.clearOrcaBinding(bot.id, sessionKey)
+      await this.sessions.setPaused(
         bot.id,
         sessionKey,
         msg.chatId,
         msg.chatType,
-        found.id,
-        msg.threadId
-      )
-      this.orca.panels.post('bridge.sessionsUpdated', {
-        botId: bot.id,
-        sessions: jsonClean(this.sessions.listByBot(bot.id))
-      })
-      await reply(`Switched session agent to "${found.displayName}" (${found.id}).`)
-      return
-    }
-
-    if (cmd.kind === 'model') {
-      if (!isBotAdmin(bot, msg.senderOpenId)) {
-        await reply('Permission denied: only configured bot admins can switch models.')
-        return
-      }
-      if (!cmd.targetModel) {
-        const rec = this.sessions.get(bot.id, sessionKey)
-        const cur = rec?.modelOverride || bot.model.trim() || '(CLI default)'
-        await reply(`Current model: ${cur}\nUsage: /model <model-id> or /model default`)
-        return
-      }
-      const nextModel =
-        cmd.targetModel.toLowerCase() === 'default' ? undefined : cmd.targetModel
-      await this.sessions.setModelOverride(
-        bot.id,
-        sessionKey,
-        msg.chatId,
-        msg.chatType,
-        nextModel,
-        msg.threadId
+        false,
+        msg.threadId,
+        msg.senderOpenId
       )
       this.orca.panels.post('bridge.sessionsUpdated', {
         botId: bot.id,
         sessions: jsonClean(this.sessions.listByBot(bot.id))
       })
       await reply(
-        nextModel
-          ? `Switched session model to "${nextModel}".`
-          : `Reset session model to bot default (${bot.model.trim() || 'CLI default'}).`
+        '🆕 已开启新会话准备状态！下一条消息将在 Orca 中自动创建全新对话窗口（历史 Orca 会话不会删除）。'
       )
+      return
+    }
+
+    if (cmd.kind === 'start') {
+      await this.sessions.setPaused(
+        bot.id,
+        sessionKey,
+        msg.chatId,
+        msg.chatType,
+        false,
+        msg.threadId,
+        msg.senderOpenId
+      )
+      this.orca.panels.post('bridge.sessionsUpdated', {
+        botId: bot.id,
+        sessions: jsonClean(this.sessions.listByBot(bot.id))
+      })
+
+      const rec = this.sessions.get(bot.id, sessionKey)
+      const wsInfo = await readWorkspaceDefaults(this.orca)
+      const botEnv = bot.environment?.trim() || 'local'
+      const envWorkspaces = wsInfo.workspaces.filter((w) => (w.environment || 'local') === botEnv)
+      const matchedWs = bot.workspaceId.trim()
+        ? envWorkspaces.find((w) => w.id === bot.workspaceId.trim())
+        : envWorkspaces.find((w) => w.id === wsInfo.defaultWorkspaceId) ?? envWorkspaces[0]
+      const activeAgent =
+        rec?.agentIdOverride ||
+        bot.agentId ||
+        matchedWs?.defaultAgentId ||
+        this.agents.getDefaultAvailableId()
+      const wsTitle = matchedWs
+        ? `${matchedWs.project ? `${matchedWs.project} / ` : ''}${matchedWs.name} (${matchedWs.path})`
+        : bot.cwd.trim() || wsInfo.defaultCwd || '(默认工作区)'
+      const sessionDesc = rec?.orcaSessionId
+        ? `续聊中 (${rec.orcaSessionId.slice(0, 8)})`
+        : '下条消息自动新开会话'
+
+      const welcomeLines = [
+        `👋 **${bot.name}** 已就绪！`,
+        `- 绑定工作区：\`${wsTitle}\``,
+        `- 执行智能体：\`${this.agents.displayNameOf(activeAgent)}\``,
+        `- 回复形态：\`${bot.replyFormat || 'card'}\``,
+        `- 当前会话：${sessionDesc}`,
+        `- 支持输入：文字 · 手机拍图/截图 · 语音派单 · 合并转发群聊记录`,
+        `- 快捷指令：\`/new\` 新开会话 · \`/stop\` 停止任务或暂停 · \`/start\` 恢复并查看状态`
+      ]
+
+      const replyFormat: ReplyFormat = bot.replyFormat ?? 'card'
+      if (replyFormat === 'card') {
+        await sendCardReply(client, {
+          chatId: msg.chatId,
+          replyToMessageId: msg.messageId,
+          replyInThread,
+          cardJson: buildReplyCard({
+            title: `${bot.name} · Ready`,
+            body: welcomeLines.join('\n'),
+            status: 'done',
+            workspaceSwitcher:
+              envWorkspaces.length > 0
+                ? {
+                    botId: bot.id,
+                    currentWorkspaceId: matchedWs?.id,
+                    workspaces: envWorkspaces.map((w) => ({
+                      id: w.id,
+                      label: `${w.project ? `${w.project} / ` : ''}${w.name}`
+                    }))
+                  }
+                : undefined
+          })
+        })
+      } else {
+        await sendBubbleReply({
+          format: replyFormat,
+          client,
+          chatId: msg.chatId,
+          replyToMessageId: msg.messageId,
+          replyInThread,
+          text: welcomeLines.join('\n')
+        })
+      }
     }
   }
 
   private async requestUserConfirmation(params: {
     bot: BotConfig
     client: Lark.Client
-    msg: ParsedFeishuMessage
+    chatId: string
+    chatType: FeishuChatType
+    threadId?: string
+    replyToMessageId: string
+    senderOpenId: string
     sessionKey: string
     agentId: string
     agentName: string
     model?: string
+    workspaceId?: string
+    workspaceSelector?: string
+    workspaceName?: string
     cwd: string
     prompt: string
+    recentChatContext?: string
+    voiceTranscript?: string
+    mergedCount?: number
+    hasImages?: boolean
+    isMergeForward?: boolean
   }): Promise<void> {
     this.pruneExpiredConfirms()
     const token = randomUUID()
@@ -459,16 +802,24 @@ export class MessagePipeline {
     const pending: PendingConfirmation = {
       token,
       botId: params.bot.id,
-      chatId: params.msg.chatId,
-      chatType: params.msg.chatType,
-      threadId: params.msg.threadId,
-      replyToMessageId: params.msg.messageId,
-      senderOpenId: params.msg.senderOpenId,
+      chatId: params.chatId,
+      chatType: params.chatType,
+      threadId: params.threadId,
+      replyToMessageId: params.replyToMessageId,
+      senderOpenId: params.senderOpenId,
       sessionKey: params.sessionKey,
       agentId: params.agentId,
       model: params.model,
+      workspaceId: params.workspaceId,
+      workspaceSelector: params.workspaceSelector,
+      workspaceName: params.workspaceName,
       cwd: params.cwd,
       prompt: params.prompt,
+      recentChatContext: params.recentChatContext,
+      voiceTranscript: params.voiceTranscript,
+      mergedCount: params.mergedCount,
+      hasImages: params.hasImages,
+      isMergeForward: params.isMergeForward,
       createdAt: Date.now(),
       taskId
     }
@@ -478,8 +829,8 @@ export class MessagePipeline {
       id: taskId,
       botId: params.bot.id,
       sessionKey: params.sessionKey,
-      chatType: params.msg.chatType,
-      threadId: params.msg.threadId,
+      chatType: params.chatType,
+      threadId: params.threadId,
       agentId: params.agentId,
       status: 'pending_confirm',
       durationMs: 0,
@@ -488,8 +839,9 @@ export class MessagePipeline {
     })
 
     const cardJson = buildConfirmCard({
-      botName: params.bot.name,
       agentName: params.agentName,
+      model: params.model,
+      workspaceName: params.workspaceName,
       cwd: params.cwd,
       promptPreview: preview,
       token,
@@ -497,11 +849,64 @@ export class MessagePipeline {
     })
 
     await sendCardReply(params.client, {
-      chatId: params.msg.chatId,
-      replyToMessageId: params.msg.messageId,
-      replyInThread: params.msg.chatType === 'topic',
+      chatId: params.chatId,
+      replyToMessageId: params.replyToMessageId,
+      replyInThread: params.chatType === 'topic',
       cardJson
     })
+  }
+
+  async handleOrcaAgentStatusChanged(event: OrcaAgentStatusChangedEvent): Promise<void> {
+    const state = event.mainAgent?.state ?? event.state
+    if (state !== 'blocked' && state !== 'waiting' && state !== 'done') {
+      return
+    }
+
+    const targetIds = new Set<string>(
+      [event.sessionId, event.terminalId, event.paneKey].filter(
+        (v): v is string => typeof v === 'string' && v.trim().length > 0
+      )
+    )
+    if (targetIds.size === 0) return
+
+    const matchedSessions = this.sessions
+      .listAll()
+      .filter((rec) => rec.orcaSessionId && targetIds.has(rec.orcaSessionId))
+
+    for (const rec of matchedSessions) {
+      const bot = this.botStore.getConfig(rec.botId)
+      if (!bot || !bot.enabled || bot.proactiveAlerts === false) continue
+
+      const chatKey = `${bot.id}::${rec.sessionKey}`
+      if (this.runningChats.has(chatKey)) continue
+
+      const client = this.botManager?.getClient(bot.id)
+      if (!client) continue
+
+      try {
+        const sessionLabel = (rec.orcaSessionId ?? event.sessionId ?? event.paneKey).slice(0, 8)
+        const titlePrefix = event.title?.trim() ? `**${event.title.trim()}** ` : ''
+        const summary =
+          state === 'done'
+            ? `${titlePrefix}（会话 \`${sessionLabel}\`）已完成执行，可直接发消息继续。`
+            : `${titlePrefix}（会话 \`${sessionLabel}\`）当前处于 **${state}** 状态，等待你在 Orca 中介入或确认。`
+        await sendCardReply(client, {
+          chatId: rec.chatId,
+          cardJson: buildProactiveAlertCard({
+            botName: bot.name,
+            status: state,
+            sessionId: rec.orcaSessionId ?? event.sessionId ?? event.paneKey,
+            summary
+          })
+        })
+      } catch (err) {
+        this.logs.warn(
+          'pipeline',
+          `Proactive Orca alert send failed for session ${rec.sessionKey}: ${String(err)}`,
+          bot.id
+        )
+      }
+    }
   }
 
   async handleCardAction(
@@ -509,6 +914,104 @@ export class MessagePipeline {
     client: Lark.Client,
     payload: CardActionPayload
   ): Promise<CardActionResponse> {
+    if (payload.action === 'fab_stop_task') {
+      const stopped = this.cancelChatActivity(bot.id, payload.sessionKey)
+      return {
+        toast: {
+          type: stopped ? 'info' : 'warning',
+          content: stopped ? '🛑 已发送停止指令' : '当前没有运行中的任务'
+        }
+      }
+    }
+
+    if (payload.action === 'fab_switch_workspace') {
+      const wsInfo = await readWorkspaceDefaults(this.orca)
+      const botEnv = bot.environment?.trim() || 'local'
+      const target = wsInfo.workspaces.find(
+        (w) => (w.environment || 'local') === botEnv && w.id === payload.workspaceId
+      )
+      if (!target) {
+        return { toast: { type: 'warning', content: '目标工作区当前不可用' } }
+      }
+      await this.botStore.update({
+        id: bot.id,
+        workspaceId: target.id,
+        cwd: target.path
+      })
+      await this.sessions.clearAllOrcaBindingsForBot(bot.id)
+      try {
+        this.orca.panels.post('bridge.sessionsUpdated', {
+          botId: bot.id,
+          sessions: jsonClean(this.sessions.listByBot(bot.id))
+        })
+      } catch {
+        // Ignore if no panel open
+      }
+      this.logs.info(
+        'pipeline',
+        `Switched workspace via Feishu card to "${target.name}" (${target.id})`,
+        bot.id
+      )
+      return {
+        toast: {
+          type: 'success',
+          content: `已切换工作区：${target.name}`
+        }
+      }
+    }
+
+    if (payload.action === 'followup') {
+      if (!payload.chatId || !payload.prompt.trim()) {
+        return { toast: { type: 'warning', content: '无效追问内容' } }
+      }
+      const sessionKey = makeSessionKey(
+        payload.chatType,
+        payload.chatId,
+        payload.operatorOpenId,
+        payload.threadId
+      )
+      const cmd = parseBuiltinCommand(payload.prompt)
+      if (cmd) {
+        void this.handleBuiltinCommand(
+          bot,
+          client,
+          {
+            messageId: payload.openMessageId || '',
+            chatId: payload.chatId,
+            chatType: payload.chatType,
+            ...(payload.threadId ? { threadId: payload.threadId } : {}),
+            senderOpenId: payload.operatorOpenId,
+            messageType: 'text',
+            rawText: payload.prompt,
+            cleanText: payload.prompt,
+            attachments: [],
+            isMergeForward: false,
+            mentions: [],
+            mentionedBot: true,
+            createTime: Date.now()
+          },
+          sessionKey,
+          cmd
+        ).catch(() => undefined)
+        return { toast: { type: 'info', content: `已执行 ${payload.prompt}` } }
+      }
+
+      void this.dispatchPrompt({
+        bot,
+        client,
+        chatId: payload.chatId,
+        chatType: payload.chatType,
+        threadId: payload.threadId,
+        replyToMessageId: payload.openMessageId,
+        senderOpenId: payload.operatorOpenId,
+        sessionKey,
+        prompt: payload.prompt.trim()
+      }).catch((err) => {
+        this.logs.error('pipeline', `Follow-up card action failed: ${String(err)}`, bot.id)
+      })
+      return { toast: { type: 'success', content: `已发送追问：${payload.prompt}` } }
+    }
+
     this.pruneExpiredConfirms()
     const pending = this.pendingConfirms.get(payload.token)
     if (!pending || pending.botId !== bot.id) {
@@ -517,8 +1020,8 @@ export class MessagePipeline {
       }
     }
 
-    // Only the original sender or a configured admin may approve/reject
-    const isOriginator = Boolean(payload.operatorOpenId) && pending.senderOpenId === payload.operatorOpenId
+    const isOriginator =
+      Boolean(payload.operatorOpenId) && pending.senderOpenId === payload.operatorOpenId
     const isAdmin = isBotAdmin(bot, payload.operatorOpenId)
     if (!isOriginator && !isAdmin) {
       return {
@@ -546,8 +1049,9 @@ export class MessagePipeline {
       })
       const updatedCard = JSON.parse(
         buildConfirmCard({
-          botName: bot.name,
           agentName: adapter?.displayName ?? pending.agentId,
+          model: pending.model,
+          workspaceName: pending.workspaceName,
           cwd: pending.cwd,
           promptPreview: preview,
           token: payload.token,
@@ -574,8 +1078,16 @@ export class MessagePipeline {
       sessionKey: pending.sessionKey,
       agentId: pending.agentId,
       model: pending.model,
+      workspaceId: pending.workspaceId,
+      workspaceSelector: pending.workspaceSelector,
+      workspaceName: pending.workspaceName,
       cwd: pending.cwd,
       prompt: pending.prompt,
+      recentChatContext: pending.recentChatContext,
+      voiceTranscript: pending.voiceTranscript,
+      mergedCount: pending.mergedCount,
+      hasImages: pending.hasImages,
+      isMergeForward: pending.isMergeForward,
       existingTaskId: pending.taskId
     }).catch((err) => {
       this.logs.error('pipeline', `Confirmed task failed: ${String(err)}`, bot.id)
@@ -583,8 +1095,8 @@ export class MessagePipeline {
 
     const approvedCard = JSON.parse(
       buildConfirmCard({
-        botName: bot.name,
         agentName: adapter?.displayName ?? pending.agentId,
+        model: pending.model,
         cwd: pending.cwd,
         promptPreview: preview,
         token: payload.token,
@@ -619,7 +1131,7 @@ export class MessagePipeline {
     chatId: string
     chatType: FeishuChatType
     threadId?: string
-    replyToMessageId: string
+    replyToMessageId?: string
     senderOpenId: string
     sessionKey: string
     prompt: string
@@ -652,6 +1164,7 @@ export class MessagePipeline {
             footer: `${params.agentName} · 任务超时后补发`
           })
         })
+        await this.sessions.markContextSynced(params.bot.id, params.sessionKey)
         await this.sessions.appendTurn({
           botId: params.bot.id,
           sessionKey: params.sessionKey,
@@ -700,13 +1213,21 @@ export class MessagePipeline {
     chatId: string
     chatType: FeishuChatType
     threadId?: string
-    replyToMessageId: string
+    replyToMessageId?: string
     senderOpenId: string
     sessionKey: string
     agentId: string
     model?: string
+    workspaceId?: string
+    workspaceSelector?: string
+    workspaceName?: string
     cwd: string
     prompt: string
+    recentChatContext?: string
+    voiceTranscript?: string
+    mergedCount?: number
+    hasImages?: boolean
+    isMergeForward?: boolean
     existingTaskId?: string
   }): Promise<void> {
     const adapter = this.agents.getAdapter(params.agentId)
@@ -719,14 +1240,21 @@ export class MessagePipeline {
         chatId: params.chatId,
         replyToMessageId: params.replyToMessageId,
         replyInThread,
-        text: 'This chat already has a running task. Please wait for its reply.'
+        text: '当前会话已有任务在运行中，请等待完成或发送 /stop 中止。'
       })
       return
     }
-    this.runningChats.add(chatKey)
+
     const taskId = params.existingTaskId ?? randomUUID()
     const startedAt = Date.now()
     const controller = new AbortController()
+    const execState: ActiveChatExecution = {
+      controller,
+      stoppedByUser: false,
+      taskId
+    }
+    this.runningChats.set(chatKey, execState)
+
     const timeoutMs = params.bot.timeoutSec * 1000
     let timedOut = false
     const timeoutTimer = setTimeout(() => {
@@ -748,56 +1276,35 @@ export class MessagePipeline {
       promptPreview: `Task (${params.prompt.length} chars) · ${adapter.displayName}`
     })
 
-    let streamMessageId: string | undefined
-    let lastPatchAt = 0
-    let lastStreamedText = ''
-    let pendingPatchText: string | null = null
-    let patchInFlight = false
-
-    const flushPatch = async (text: string) => {
-      if (!streamMessageId || patchInFlight) {
-        pendingPatchText = text
-        return
-      }
-      patchInFlight = true
-      lastPatchAt = Date.now()
-      try {
-        await patchCardMessage(
-          params.client,
-          streamMessageId,
-          buildReplyCard({
-            title: `${params.bot.name} · Thinking…`,
-            body: text,
-            status: 'streaming',
-            footer: `${adapter.displayName} · running`
+    const replyFormat: ReplyFormat = params.bot.replyFormat ?? 'card'
+    const streamingCard =
+      replyFormat === 'card' && params.bot.replyStyle === 'stream'
+        ? new StreamingCardSession({
+            client: params.client,
+            logs: this.logs,
+            botId: params.bot.id
           })
-        )
-      } catch {
-        // Ignore transient patch errors
-      } finally {
-        patchInFlight = false
-        if (pendingPatchText && pendingPatchText !== text) {
-          const next = pendingPatchText
-          pendingPatchText = null
-          if (Date.now() - lastPatchAt >= STREAM_PATCH_INTERVAL_MS) {
-            void flushPatch(next)
-          }
-        }
-      }
-    }
+        : null
+
+    let latestSteps: AgentProcessStep[] = []
+    let latestNotes: string[] = []
 
     try {
-      if (params.bot.replyStyle === 'stream') {
-        streamMessageId = await sendCardReply(params.client, {
+      execState.reaction =
+        (await this.addWorkingReaction(params.bot, params.client, params.replyToMessageId)) ??
+        undefined
+
+      if (streamingCard) {
+        await streamingCard.start({
           chatId: params.chatId,
           replyToMessageId: params.replyToMessageId,
           replyInThread,
-          cardJson: buildReplyCard({
-            title: `${params.bot.name} · Thinking…`,
-            body: 'Running agent…',
-            status: 'streaming',
-            footer: `${adapter.displayName} · ${params.bot.safetyMode}`
-          })
+          title: `${params.bot.name} · 思考与执行中…`,
+          initialBody: '正在连接 Orca 会话…',
+          footer: `${adapter.displayName} · ${params.bot.safetyMode}`,
+          voiceTranscript: params.voiceTranscript,
+          mergedCount: params.mergedCount,
+          sessionKey: params.sessionKey
         })
       }
 
@@ -810,27 +1317,46 @@ export class MessagePipeline {
               orcaSurface: existingSession.orcaSurface
             }
           : undefined
+      // Role/context is injected once per binding, not on every turn. A manually
+      // bound Orca Chat starts with contextSynced=false, so its first relayed
+      // turn gets the block exactly once.
+      const injectSystemPrompt = Boolean(existingBinding && !existingSession?.contextSynced)
 
-      const onStreamChunk =
-        params.bot.replyStyle === 'stream'
-          ? (chunkText: string) => {
-              lastStreamedText = chunkText
-              if (Date.now() - lastPatchAt >= STREAM_PATCH_INTERVAL_MS) {
-                void flushPatch(chunkText)
-              } else {
-                pendingPatchText = chunkText
-              }
-            }
-          : undefined
+      const onStreamChunk = streamingCard
+        ? (chunkText: string, update?: AgentStreamUpdate) => {
+            if (update?.steps) latestSteps = update.steps
+            if (update?.notes) latestNotes = update.notes
+            streamingCard.pushStreamUpdate({
+              title: `${params.bot.name} · 思考与执行中…`,
+              text: chunkText,
+              steps: update?.steps ?? latestSteps,
+              notes: update?.notes ?? latestNotes,
+              waitingForInput: update?.waitingForInput,
+              footer: `${adapter.displayName} · running`,
+              voiceTranscript: params.voiceTranscript,
+              mergedCount: params.mergedCount
+            })
+          }
+        : undefined
 
       const modelLabel = params.model ? ` (${params.model})` : ''
+      // Keep fetched chat history out of the confirmation preview and the saved user turn.
+      const agentPrompt = params.recentChatContext
+        ? `${params.recentChatContext}\n\n${params.prompt}`
+        : params.prompt
 
       // Execute exclusively via Orca Workspace Session (zero raw CLI fallback)
       const result = await adapter.run(
         {
-          prompt: params.prompt,
-          systemPrompt: params.bot.systemPrompt,
+          prompt: agentPrompt,
+          systemPrompt: buildContextPrompt(params.bot),
+          injectSystemPrompt,
           model: params.model,
+          environment: params.bot.environment?.trim() || 'local',
+          workspaceId: params.workspaceId,
+          workspaceSelector: params.workspaceSelector,
+          workspaceName: params.workspaceName,
+          workspacePath: params.cwd,
           cwd: params.cwd,
           sessionKey: params.sessionKey,
           safetyMode: params.bot.safetyMode,
@@ -841,7 +1367,13 @@ export class MessagePipeline {
             threadId: params.threadId,
             existingBinding,
             onBinding: async (binding) => {
-              if (this.sessions.isBoundElsewhere(binding.orcaSessionId, params.bot.id, params.sessionKey)) {
+              if (
+                this.sessions.isBoundElsewhere(
+                  binding.orcaSessionId,
+                  params.bot.id,
+                  params.sessionKey
+                )
+              ) {
                 throw new Error('This Orca session is already linked to another Feishu chat.')
               }
               await this.sessions.bindOrcaSession({
@@ -870,16 +1402,70 @@ export class MessagePipeline {
       )
 
       const durationMs = Date.now() - startedAt
-      const stats = await this.botStore.recordTaskCompleted(params.bot.id, result.ok, durationMs)
-      const willWatchLateReply = timedOut && !result.ok && Boolean(result.lateReply)
-      const timeoutNotice = willWatchLateReply
-        ? '\n\n本轮任务已超时，Bridge 会继续关注该会话；如果 Agent 稍后完成，会用「⏳ 迟到回复」补发。'
-        : ''
-      const finalBody = result.ok
-        ? result.text || '(Agent returned an empty response)'
-        : `Task failed: ${result.error || 'Unknown error'}${timeoutNotice}`
+      const finalSteps = result.steps ?? latestSteps
 
+      // Handle manual /stop cancellation gracefully
+      if (execState.stoppedByUser) {
+        const stoppedBody = result.text
+          ? `${result.text}\n\n---\n🛑 *任务已由 \`/stop\` 手动停止。*`
+          : '🛑 任务已由 `/stop` 手动停止。'
+        if (streamingCard) {
+          await streamingCard.finalize({
+            title: `${params.bot.name} · 已停止`,
+            body: stoppedBody,
+            status: 'cancelled',
+            footer: `${adapter.displayName}${modelLabel} · ${(durationMs / 1000).toFixed(1)}s`,
+            voiceTranscript: params.voiceTranscript,
+            mergedCount: params.mergedCount,
+            steps: finalSteps,
+            processNotes: result.processNotes ?? latestNotes
+          })
+        } else if (replyFormat !== 'card') {
+          await sendBubbleReply({
+            format: replyFormat,
+            client: params.client,
+            chatId: params.chatId,
+            replyToMessageId: params.replyToMessageId,
+            replyInThread,
+            text: stoppedBody
+          }).catch(() => undefined)
+        }
+        this.upsertTask({
+          id: taskId,
+          botId: params.bot.id,
+          sessionKey: params.sessionKey,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          agentId: params.agentId,
+          status: 'cancelled',
+          durationMs,
+          createdAt: startedAt,
+          promptPreview: `[Stopped] Task (${params.prompt.length} chars)`
+        })
+        return
+      }
+
+      const stats = await this.botStore.recordTaskCompleted(params.bot.id, result.ok, durationMs)
+
+      // Parse AI-generated quick replies before anything else so the tag never
+      // leaks into the card/bubble or persisted conversation history.
+      const parsedReply = result.ok
+        ? extractAiFollowUps(result.text || '')
+        : { cleanText: result.text || '', suggestions: [] as string[] }
+
+      // Extract & upload any local screenshots / images produced by the Agent
+      let rawReplyText = result.ok
+        ? parsedReply.cleanText || '(Agent returned an empty response)'
+        : `Task failed: ${result.error || 'Unknown error'}`
+      if (!result.ok && controller.signal.aborted && !execState.stoppedByUser) {
+        rawReplyText += `\n\n⏱️ 已达到任务超时限制（${params.bot.timeoutSec}s）。可在面板「回复形态与限额」调高。`
+      }
+
+      // After a timeout, keep watching the same Orca session and push the
+      // eventual final reply back to this chat once («⏳ 迟到回复»).
+      const willWatchLateReply = timedOut && !result.ok && Boolean(result.lateReply)
       if (willWatchLateReply && result.lateReply) {
+        rawReplyText += '\n\n本轮任务已超时，Bridge 会继续关注该会话；如果 Agent 稍后完成，会用「⏳ 迟到回复」补发。'
         this.startLateReplyWatch({
           bot: params.bot,
           client: params.client,
@@ -896,32 +1482,107 @@ export class MessagePipeline {
         })
       }
 
-      if (streamMessageId) {
-        await patchCardMessage(
-          params.client,
-          streamMessageId,
-          buildReplyCard({
-            title: result.ok ? params.bot.name : `${params.bot.name} · Error`,
-            body: finalBody,
-            status: result.ok ? 'done' : 'error',
-            footer: `${adapter.displayName}${modelLabel} · ${(durationMs / 1000).toFixed(1)}s`
+      const mediaOut = result.ok
+        ? await extractAndUploadAgentMedia({
+            client: params.client,
+            chatId: params.chatId,
+            replyToMessageId: params.replyToMessageId,
+            replyInThread,
+            replyText: rawReplyText,
+            cwd: params.cwd,
+            logs: this.logs,
+            botId: params.bot.id
           })
-        )
+        : { cleanedText: rawReplyText, uploadedImages: [] }
+
+      rawReplyText =
+        mediaOut.cleanedText || (mediaOut.uploadedImages.length > 0 ? '🖼️ 已生成并附上图片结果：' : rawReplyText)
+
+      if (result.ok && params.bot.autoArtifactOnLongReply !== false && rawReplyText.length > 3500) {
+        const artifact = await shareOrcaArtifact({
+          title: `${params.bot.name} · Reply`,
+          markdown: rawReplyText
+        })
+        if (artifact?.url) {
+          const summary = rawReplyText.slice(0, 1500).trimEnd()
+          rawReplyText = `${summary}\n\n…\n\n📄 **[查看完整报告 (Orca Artifact)](${artifact.url})**`
+        }
+      }
+
+      // Only AI-generated, topic-specific quick replies are shown. No generic
+      // fallback: if the model emitted no <followups> tag, no bubbles appear.
+      const suggestions = result.ok ? parsedReply.suggestions : []
+
+      const groupFollowUps =
+        result.ok && replyFormat === 'card' && params.chatType !== 'p2p' && suggestions.length > 0
+          ? {
+              botId: params.bot.id,
+              chatId: params.chatId,
+              chatType: params.chatType,
+              threadId: params.threadId,
+              suggestions
+            }
+          : undefined
+
+      const footer = `${adapter.displayName}${modelLabel} · ${(durationMs / 1000).toFixed(1)}s`
+      let finalMessageId: string | undefined
+
+      if (streamingCard) {
+        finalMessageId = await streamingCard.finalize({
+          title: result.ok ? params.bot.name : `${params.bot.name} · Error`,
+          body: rawReplyText,
+          status: result.ok ? 'done' : 'error',
+          footer,
+          voiceTranscript: params.voiceTranscript,
+          mergedCount: params.mergedCount,
+          steps: finalSteps,
+          processNotes: result.processNotes ?? latestNotes,
+          images: mediaOut.uploadedImages,
+          groupFollowUps
+        })
+      } else if (replyFormat === 'markdown' || replyFormat === 'text') {
+        const displayText =
+          replyFormat === 'markdown'
+            ? `${rawReplyText}\n\n---\n*${footer}*`
+            : `${rawReplyText}\n\n${footer}`
+        finalMessageId = await sendBubbleReply({
+          format: replyFormat,
+          client: params.client,
+          chatId: params.chatId,
+          replyToMessageId: params.replyToMessageId,
+          replyInThread,
+          text: displayText,
+          voiceTranscript: params.voiceTranscript,
+          mergedCount: params.mergedCount,
+          images: mediaOut.uploadedImages
+        })
       } else {
-        await sendCardReply(params.client, {
+        finalMessageId = await sendCardReply(params.client, {
           chatId: params.chatId,
           replyToMessageId: params.replyToMessageId,
           replyInThread,
           cardJson: buildReplyCard({
             title: result.ok ? params.bot.name : `${params.bot.name} · Error`,
-            body: finalBody,
+            body: rawReplyText,
             status: result.ok ? 'done' : 'error',
-            footer: `${adapter.displayName}${modelLabel} · ${(durationMs / 1000).toFixed(1)}s`
+            footer,
+            voiceTranscript: params.voiceTranscript,
+            mergedCount: params.mergedCount,
+            steps: finalSteps,
+            processNotes: result.processNotes ?? latestNotes,
+            images: mediaOut.uploadedImages,
+            groupFollowUps
           })
         })
       }
 
+      // Native follow-up bubbles work for text/post/card messages in P2P chats.
+      if (result.ok && params.chatType === 'p2p' && suggestions.length > 0) {
+        void pushFeishuFollowUps(params.client, finalMessageId, suggestions)
+      }
+
       if (result.ok) {
+        await this.sessions.markContextSynced(params.bot.id, params.sessionKey)
         await this.sessions.appendTurn({
           botId: params.bot.id,
           sessionKey: params.sessionKey,
@@ -930,7 +1591,7 @@ export class MessagePipeline {
           threadId: params.threadId,
           senderOpenId: params.senderOpenId,
           userText: params.prompt,
-          assistantText: finalBody,
+          assistantText: rawReplyText,
           maxHistoryTurns: params.bot.maxHistoryTurns
         })
         try {
@@ -975,7 +1636,7 @@ export class MessagePipeline {
 
       this.logs.info(
         'pipeline',
-        `Task ${taskId.slice(0, 8)} ${result.ok ? 'succeeded' : 'failed'} in ${(durationMs / 1000).toFixed(1)}s (${adapter.id})`,
+        `Task ${taskId.slice(0, 8)} ${result.ok ? 'succeeded' : 'failed'} in ${(durationMs / 1000).toFixed(1)}s (${adapter.id}, steps=${finalSteps.length}, imgs=${mediaOut.uploadedImages.length})`,
         params.bot.id
       )
     } catch (err) {
@@ -987,17 +1648,22 @@ export class MessagePipeline {
 
       const fallbackMsg = 'Sorry, an internal error occurred while running the agent.'
       try {
-        if (streamMessageId) {
-          await patchCardMessage(
-            params.client,
-            streamMessageId,
-            buildReplyCard({
-              title: `${params.bot.name} · Error`,
-              body: fallbackMsg,
-              status: 'error',
-              footer: `${adapter.displayName} · ${(durationMs / 1000).toFixed(1)}s`
-            })
-          )
+        if (streamingCard) {
+          await streamingCard.finalize({
+            title: `${params.bot.name} · Error`,
+            body: fallbackMsg,
+            status: 'error',
+            footer: `${adapter.displayName} · ${(durationMs / 1000).toFixed(1)}s`
+          })
+        } else if (replyFormat === 'markdown' || replyFormat === 'text') {
+          await sendBubbleReply({
+            format: replyFormat,
+            client: params.client,
+            chatId: params.chatId,
+            replyToMessageId: params.replyToMessageId,
+            replyInThread,
+            text: fallbackMsg
+          })
         } else {
           await sendTextReply(params.client, {
             chatId: params.chatId,
@@ -1027,6 +1693,7 @@ export class MessagePipeline {
       this.runningChats.delete(chatKey)
       clearTimeout(timeoutTimer)
       this.botManager.adjustActiveTasks(params.bot.id, -1)
+      await this.removeWorkingReaction(params.client, execState.reaction)
     }
   }
 }

@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process'
-import { access, readdir } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { spawn } from 'cross-spawn'
+import which from 'which'
+import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -11,11 +11,17 @@ async function getExtraPathDirs(): Promise<string[]> {
   const home = os.homedir()
   const dirs: string[] = [
     path.join(home, '.local', 'bin'),
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
     path.join(home, '.bun', 'bin'),
     path.join(home, '.cargo', 'bin')
   ]
+
+  if (process.platform === 'win32') {
+    if (process.env.LOCALAPPDATA) {
+      dirs.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin'))
+    }
+  } else {
+    dirs.push('/opt/homebrew/bin', '/usr/local/bin')
+  }
 
   // Check nvm node bins
   try {
@@ -32,32 +38,46 @@ async function getExtraPathDirs(): Promise<string[]> {
   return dirs
 }
 
+function getEnvPathKey(env: NodeJS.ProcessEnv): string {
+  if (process.platform !== 'win32') return 'PATH'
+  return Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+}
+
 export async function buildAugmentedEnv(): Promise<NodeJS.ProcessEnv> {
   const extra = await getExtraPathDirs()
-  const current = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
+  const pathKey = getEnvPathKey(process.env)
+  const current = (process.env[pathKey] || process.env.PATH || '').split(path.delimiter).filter(Boolean)
   const merged = [...current]
   for (const d of extra) {
     if (!merged.includes(d)) merged.push(d)
   }
   return {
     ...process.env,
-    PATH: merged.join(path.delimiter)
+    [pathKey]: merged.join(path.delimiter)
   }
 }
 
+function isExplicitPath(binaryName: string): boolean {
+  return path.isAbsolute(binaryName) || binaryName.includes('/') || binaryName.includes('\\')
+}
+
+/**
+ * Resolves a command to an executable path. `which` handles PATHEXT (`.exe`/`.cmd`/...)
+ * on Windows; explicit paths are checked directly instead of being joined onto PATH dirs.
+ */
 export async function findBinary(binaryName: string): Promise<string | null> {
+  const cleaned = binaryName.trim().replace(/^["']|["']$/g, '')
+  if (!cleaned) return null
   const env = await buildAugmentedEnv()
-  const pathDirs = (env.PATH || '').split(path.delimiter).filter(Boolean)
-  for (const dir of pathDirs) {
-    const candidate = path.join(dir, binaryName)
-    try {
-      await access(candidate, constants.X_OK)
-      return candidate
-    } catch {
-      // Continue
-    }
-  }
-  return null
+  const found = await which(cleaned, {
+    path: env[getEnvPathKey(env)] || '',
+    ...(process.platform === 'win32' && env.PATHEXT ? { pathExt: env.PATHEXT } : {}),
+    nothrow: true
+  })
+  if (!found) return null
+  if (!isExplicitPath(cleaned)) return found
+  const info = await stat(found).catch(() => null)
+  return info?.isFile() ? found : null
 }
 
 export interface SpawnCliOptions {

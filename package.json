@@ -1,23 +1,26 @@
 {
   "name": "feishu-agent-bridge",
-  "version": "0.2.0",
+  "version": "0.3.5",
   "private": true,
   "type": "module",
   "description": "Connect Feishu / Lark bots to Orca coding agents via WebSocket long connection.",
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "test": "node scripts/test.mjs",
     "validate": "orca plugin validate ."
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.77.0",
+    "cross-spawn": "^8.0.0",
     "preact": "^10.26.4",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "which": "^7.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/qrcode": "^1.5.6",
+    "@types/which": "^3.0.4",
     "esbuild": "^0.25.2",
     "typescript": "^5.8.3"
   }

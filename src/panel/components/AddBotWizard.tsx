@@ -1,23 +1,29 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
   DEFAULT_SYSTEM_PROMPT_EN,
   DEFAULT_SYSTEM_PROMPT_ZH,
   type AgentInfo,
   type BotCreateInput,
   type FeishuDomain,
+  type OrcaEnvironmentOption,
   type QrAuthStartResult,
   type SafetyMode,
-  type TestConnectionResult
+  type TestConnectionResult,
+  type WorkspaceOption
 } from '../../shared/types'
 import type { Dictionary, Locale } from '../i18n'
 import { requestWorker } from '../rpc'
 import { CheckboxRow } from './CheckboxRow'
 import { BotStrokeIcon } from './Icons'
+import { WorkspaceSelect } from './WorkspaceSelect'
 
 interface AddBotWizardProps {
   t: Dictionary
   locale: Locale
   agents: AgentInfo[]
+  environments: OrcaEnvironmentOption[]
+  workspaces: WorkspaceOption[]
+  defaultWorkspaceId: string
   defaultCwd: string
   onClose: () => void
   onTest: (input: { domain: FeishuDomain; appId: string; appSecret: string }) => Promise<TestConnectionResult>
@@ -28,6 +34,9 @@ export function AddBotWizard({
   t,
   locale,
   agents,
+  environments,
+  workspaces,
+  defaultWorkspaceId,
   defaultCwd,
   onClose,
   onTest,
@@ -61,14 +70,27 @@ export function AddBotWizard({
   const [systemPrompt, setSystemPrompt] = useState(
     locale === 'zh' ? DEFAULT_SYSTEM_PROMPT_ZH : DEFAULT_SYSTEM_PROMPT_EN
   )
-  const [agentId, setAgentId] = useState(
-    agents.find((a) => a.available)?.id ?? agents[0]?.id ?? ''
-  )
+  const [contextDir, setContextDir] = useState('')
+  const [environment, setEnvironment] = useState('local')
+  // Empty means: inherit the selected workspace's creation-time agent.
+  const [workspaceId, setWorkspaceId] = useState(defaultWorkspaceId)
+  const [agentId, setAgentId] = useState('')
   const [model, setModel] = useState('')
   const [safetyMode, setSafetyMode] = useState<SafetyMode>('confirm')
+  const [reactionEnabled, setReactionEnabled] = useState(true)
   const [enableNow, setEnableNow] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
+
+  const envWorkspaces = useMemo(
+    () => workspaces.filter((w) => (w.environment || 'local') === (environment || 'local')),
+    [workspaces, environment]
+  )
+
+  const selectedWorkspace = useMemo(
+    () => envWorkspaces.find((w) => w.id === workspaceId) ?? workspaces.find((w) => w.id === workspaceId),
+    [envWorkspaces, workspaces, workspaceId]
+  )
 
   const startQrSession = async (targetDomain: FeishuDomain) => {
     if (qrInfo?.sessionId) {
@@ -182,9 +204,13 @@ export function AddBotWizard({
         appSecret: appSecret.trim(),
         enabled: enableNow,
         systemPrompt,
+        contextDir: contextDir.trim(),
         agentId,
         model: model.trim(),
-        cwd: defaultCwd,
+        environment: environment || 'local',
+        workspaceId,
+        cwd: workspaceId ? (selectedWorkspace?.path ?? defaultCwd) : '',
+        reactionEnabled,
         safetyMode,
         ...(avatarDataUri && avatarDataUri.length <= 24_000 ? { avatarDataUri } : {}),
         ...(botOpenId ? { botOpenId } : {}),
@@ -474,12 +500,62 @@ export function AddBotWizard({
             </div>
 
             <div class="fab-field">
+              <label class="fab-label">{t.environmentLabel}</label>
+              <select
+                class="fab-select"
+                value={environment}
+                onChange={(e) => {
+                  const nextEnv = e.currentTarget.value || 'local'
+                  setEnvironment(nextEnv)
+                  const nextList = workspaces.filter((w) => (w.environment || 'local') === nextEnv)
+                  const first = nextList.find((w) => w.isActive) ?? nextList[0]
+                  setWorkspaceId(first?.id ?? '')
+                  setAgentId('')
+                }}
+              >
+                {(environments.length > 0
+                  ? environments
+                  : [{ id: 'local', name: 'local', kind: 'local' as const, connected: true }]
+                ).map((env) => (
+                  <option key={env.id} value={env.id}>
+                    {env.id === 'local'
+                      ? t.environmentLocal
+                      : `${env.name} (${env.kind === 'ssh' ? t.environmentSsh : t.environmentRemote} · ${env.connected ? t.environmentConnected : t.environmentOffline})`}
+                  </option>
+                ))}
+              </select>
+              <span class="fab-hint">{t.environmentHint}</span>
+            </div>
+
+            <div class="fab-field">
+              <label class="fab-label" for="fab-wizard-workspace">{t.workspaceLabel}</label>
+              <WorkspaceSelect
+                id="fab-wizard-workspace"
+                workspaces={envWorkspaces}
+                value={workspaceId}
+                t={t}
+                onChange={setWorkspaceId}
+              />
+              <span class="fab-hint">
+                {selectedWorkspace
+                  ? `${t.workspacePath}: ${selectedWorkspace.path}`
+                  : t.followActiveWorkspaceHint}
+              </span>
+            </div>
+
+            <div class="fab-field">
               <label class="fab-label">{t.selectedAgent}</label>
               <select
                 class="fab-select"
                 value={agentId}
                 onChange={(e) => setAgentId(e.currentTarget.value)}
               >
+                <option value="">
+                  {t.followWorkspaceAgent}
+                  {selectedWorkspace?.defaultAgentId
+                    ? ` (${agents.find((a) => a.id === selectedWorkspace.defaultAgentId)?.displayName ?? selectedWorkspace.defaultAgentId})`
+                    : ''}
+                </option>
                 {agents.map((ag) => (
                   <option key={ag.id} value={ag.id} disabled={!ag.available}>
                     {ag.displayName}
@@ -487,6 +563,18 @@ export function AddBotWizard({
                   </option>
                 ))}
               </select>
+              <span class="fab-hint">{t.workspaceInheritHint}</span>
+            </div>
+
+            <div class="fab-field">
+              <label class="fab-label">{t.modelLabel}</label>
+              <input
+                class="fab-input"
+                value={model}
+                placeholder={t.modelPlaceholder}
+                onInput={(e) => setModel(e.currentTarget.value)}
+              />
+              <span class="fab-hint">{t.modelHint}</span>
             </div>
 
             <div class="fab-field">
@@ -497,6 +585,18 @@ export function AddBotWizard({
                 placeholder={t.systemPromptPlaceholder}
                 onInput={(e) => setSystemPrompt(e.currentTarget.value)}
               />
+              <span class="fab-hint">{t.systemPromptHint}</span>
+            </div>
+
+            <div class="fab-field">
+              <label class="fab-label">{t.contextDir}</label>
+              <input
+                class="fab-input"
+                value={contextDir}
+                placeholder={t.contextDirPlaceholder}
+                onInput={(e) => setContextDir(e.currentTarget.value)}
+              />
+              <span class="fab-hint">{t.contextDirHint}</span>
             </div>
 
             <div class="fab-field">
@@ -513,6 +613,12 @@ export function AddBotWizard({
             </div>
 
             <div class="fab-setting-list">
+              <CheckboxRow
+                checked={reactionEnabled}
+                onChange={setReactionEnabled}
+                label={t.reactionEnabled}
+                hint={t.reactionEnabledHint}
+              />
               <CheckboxRow
                 checked={enableNow}
                 onChange={setEnableNow}

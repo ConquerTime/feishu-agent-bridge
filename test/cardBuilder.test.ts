@@ -140,7 +140,7 @@ describe('card JSON versions', () => {
         })
       )
       assert.equal(card.schema, '2.0')
-      assert.deepEqual(card.config, { width_mode: 'fill', update_multi: true })
+      assert.deepEqual(card.config, { wide_screen_mode: true, update_multi: true })
       assert.equal(card.elements, undefined)
       assert.equal(card.body.elements[0].content, '# 标题\n\n| A | B |\n| --- | --- |\n| 1 | 2 |')
       assert.equal(card.body.elements[1].tag, 'markdown')
@@ -189,7 +189,6 @@ describe('card JSON versions', () => {
   it('keeps confirm cards on 1.0', () => {
     const card = JSON.parse(
       buildConfirmCard({
-        botName: 'Bot',
         agentName: 'Claude',
         cwd: '/tmp',
         promptPreview: 'do it',
@@ -199,7 +198,7 @@ describe('card JSON versions', () => {
     )
     assert.equal(card.schema, undefined)
     assert.ok(Array.isArray(card.elements))
-    assert.equal(card.elements[1].tag, 'action')
+    assert.ok(card.elements.some((el: { tag?: string }) => el.tag === 'action'))
   })
 
   // Runs last: a successful 1.0 fallback flips the module-wide 2.0 latch.

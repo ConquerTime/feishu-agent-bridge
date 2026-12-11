@@ -1,12 +1,18 @@
 import type { AgentCapabilities, AgentInfo, FeishuChatType } from '../../shared/types'
+import { probeVersion } from './cliRunner'
 import {
   listOrcaInstalledAgents,
   resolveOrcaBinary,
   runViaOrcaWorkspaceSession,
   type OrcaSessionBinding
 } from './orcaSessionRunner'
-import { probeVersion } from './cliRunner'
-import type { AgentAdapter, AgentDetectResult, AgentRunResult, AgentRunTask } from './types'
+import type {
+  AgentAdapter,
+  AgentDetectResult,
+  AgentRunResult,
+  AgentRunTask,
+  AgentStreamUpdate
+} from './types'
 
 export interface OrcaRunContext {
   botName: string
@@ -19,23 +25,28 @@ export interface OrcaRunContext {
 export class OrcaAgentAdapter implements AgentAdapter {
   readonly id: string
   readonly displayName: string
+  private readonly getFallbackDefault: () => string
   readonly capabilities: AgentCapabilities = {
     supportsStreaming: true,
     supportsReadOnly: false,
     supportsToolApproval: false,
     limitationNote:
-      'Executes directly inside an Orca Workspace Chat/Session, inheriting your Orca model, account, and MCP settings.'
+      'Executes directly inside the selected Orca Workspace, inheriting its configured Agent Harness, model, account, and MCP settings.'
   }
 
-  constructor(id: string, displayName: string) {
+  constructor(id: string, displayName: string, getFallbackDefault: () => string) {
     this.id = id
     this.displayName = displayName
+    this.getFallbackDefault = getFallbackDefault
   }
 
   async detect(): Promise<AgentDetectResult> {
     const orcaBin = await resolveOrcaBinary()
     if (!orcaBin) {
       return { available: false, reason: 'Orca CLI not found on host' }
+    }
+    if (!this.id) {
+      return { available: true, binaryPath: orcaBin }
     }
     const installed = await listOrcaInstalledAgents()
     const match = installed?.find((a) => a.id === this.id)
@@ -47,16 +58,23 @@ export class OrcaAgentAdapter implements AgentAdapter {
 
   async run(
     task: AgentRunTask & { orcaContext?: OrcaRunContext },
-    onChunk?: (text: string) => void
+    onChunk?: (text: string, update?: AgentStreamUpdate) => void
   ): Promise<AgentRunResult> {
     const res = await runViaOrcaWorkspaceSession({
       agentId: this.id,
+      fallbackDefaultAgentId: this.getFallbackDefault(),
       botName: task.orcaContext?.botName ?? 'Feishu',
       chatType: task.orcaContext?.chatType,
       threadId: task.orcaContext?.threadId,
+      environment: task.environment,
+      workspaceId: task.workspaceId,
+      workspaceSelector: task.workspaceSelector,
+      workspaceName: task.workspaceName,
+      workspacePath: task.workspacePath,
       cwd: task.cwd,
       userPrompt: task.prompt,
       systemPrompt: task.systemPrompt,
+      injectSystemPrompt: task.injectSystemPrompt,
       model: task.model,
       safetyMode: task.safetyMode,
       existingBinding: task.orcaContext?.existingBinding,
@@ -70,17 +88,28 @@ export class OrcaAgentAdapter implements AgentAdapter {
         ok: false,
         text: '',
         error:
-          'Target directory is not an active Orca workspace. Please select an Orca workspace in "Agent & Triggers" (or leave Working Directory empty to use the active Orca workspace).'
+          'Selected Orca workspace was not found or is closed. Please re-select an active Orca workspace in "Agent & Triggers".'
       }
     }
-    return res.result
+    return {
+      ...res.result,
+      resolvedAgentId: res.resolvedAgentId,
+      resolvedCwd: res.resolvedCwd
+    }
   }
 }
 
 export class AgentRegistry {
   private readonly adapters = new Map<string, OrcaAgentAdapter>()
+  private readonly autoAdapter: OrcaAgentAdapter
   private cachedInfo: AgentInfo[] = []
   private defaultAgentId = ''
+
+  constructor() {
+    this.autoAdapter = new OrcaAgentAdapter('', 'Workspace Agent', () =>
+      this.getDefaultAvailableId()
+    )
+  }
 
   async detectAll(): Promise<AgentInfo[]> {
     const orcaBin = await resolveOrcaBinary()
@@ -97,13 +126,16 @@ export class AgentRegistry {
     }
 
     this.adapters.clear()
+    this.defaultAgentId = ''
     const results: AgentInfo[] = []
 
     for (const item of installed) {
       if (item.default) {
         this.defaultAgentId = item.id
       }
-      const adapter = new OrcaAgentAdapter(item.id, item.name)
+      const adapter = new OrcaAgentAdapter(item.id, item.name, () =>
+        this.getDefaultAvailableId()
+      )
       this.adapters.set(item.id, adapter)
       results.push({
         id: item.id,
@@ -127,8 +159,17 @@ export class AgentRegistry {
     return [...this.cachedInfo]
   }
 
+  /** Pass `''` to get the workspace-inheriting auto adapter. */
   getAdapter(id: string): OrcaAgentAdapter | undefined {
+    if (!id) {
+      return this.cachedInfo.length > 0 ? this.autoAdapter : undefined
+    }
     return this.adapters.get(id)
+  }
+
+  displayNameOf(id: string | undefined): string {
+    if (!id) return 'Workspace Default'
+    return this.adapters.get(id)?.displayName ?? id
   }
 
   getDefaultAvailableId(): string {
