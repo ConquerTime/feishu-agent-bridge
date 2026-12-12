@@ -138944,7 +138944,7 @@ ${enriched.warnings.join("\n")}` : "";
       timeoutMs: LATE_REPLY_WINDOW_MS,
       pollMs: LATE_REPLY_POLL_MS,
       onFollowUp: /* @__PURE__ */ __name(async (text) => {
-        await sendCardReply(params.client, {
+        const messageId = await sendCardReply(params.client, {
           chatId: params.chatId,
           replyToMessageId: params.replyToMessageId,
           replyInThread,
@@ -138957,7 +138957,7 @@ ${enriched.warnings.join("\n")}` : "";
         });
         this.logs.info(
           "pipeline",
-          `Delivered follow-up result (${text.length} chars)`,
+          `Delivered follow-up result (${text.length} chars, message=${messageId ?? "unknown"})`,
           params.bot.id
         );
       }, "onFollowUp")

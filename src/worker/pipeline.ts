@@ -1260,7 +1260,7 @@ export class MessagePipeline {
       timeoutMs: LATE_REPLY_WINDOW_MS,
       pollMs: LATE_REPLY_POLL_MS,
       onFollowUp: async (text) => {
-        await sendCardReply(params.client, {
+        const messageId = await sendCardReply(params.client, {
           chatId: params.chatId,
           replyToMessageId: params.replyToMessageId,
           replyInThread,
@@ -1273,7 +1273,7 @@ export class MessagePipeline {
         })
         this.logs.info(
           'pipeline',
-          `Delivered follow-up result (${text.length} chars)`,
+          `Delivered follow-up result (${text.length} chars, message=${messageId ?? 'unknown'})`,
           params.bot.id
         )
       }
