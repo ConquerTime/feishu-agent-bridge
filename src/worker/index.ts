@@ -16,6 +16,7 @@ import {
 import { AgentRegistry } from './agents/adapters'
 import { getCachedBotIdentity } from './feishu/avatarCache'
 import { FeishuBotManager } from './feishu/botManager'
+import { PushServer } from './feishu/pushServer'
 import { QrOnboardingManager } from './feishu/qrOnboarding'
 import { testFeishuConnection } from './feishu/testConnection'
 import { MessagePipeline } from './pipeline'
@@ -105,6 +106,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
 
   pipeline.attachBotManager(botManager)
+
+  const pushServer = new PushServer({
+    botStore,
+    sessions: sessionStore,
+    botManager,
+    logs
+  })
+  pushServer.start()
 
   let agentStatusSub: { dispose(): void } | undefined
   try {
@@ -418,6 +427,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       // Ignore
     }
     qrOnboarding.cancelAll()
+    pipeline.dispose()
+    await pushServer.stop()
     botManager.stopAll()
   }
 }

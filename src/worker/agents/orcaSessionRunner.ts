@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import { deliverChatMail } from './orcaChatRelay'
 import type { FeishuChatType, OrcaEnvironmentOption, SafetyMode, WorkspaceOption } from '../../shared/types'
 import { findBinary, spawnCli } from './cliRunner'
-import type { AgentProcessStep, AgentRunResult, AgentStreamUpdate } from './types'
+import type { AgentProcessStep, AgentRunResult, AgentStreamUpdate, LateReplyContext, LateReplyTurnSnapshot } from './types'
 
 export interface OrcaInstalledAgent {
   id: string
@@ -1007,7 +1007,139 @@ export async function runViaOrcaWorkspaceSession(params: {
       text: lastStreamed,
       steps: latestSteps,
       processNotes: latestNotes,
-      error: params.signal.aborted ? 'Task stopped or timed out.' : 'Task timed out.'
+      error: params.signal.aborted ? 'Task stopped or timed out.' : 'Task timed out.',
+      lateReply: {
+        orcaSessionId: activeBinding.orcaSessionId,
+        orcaSurface: activeBinding.orcaSurface,
+        worktreeId: wt.id,
+        agentId: resolvedAgentForPoll,
+        environment: envName,
+        mailSubject,
+        terminalBaseline,
+        lastStreamed
+      }
     }
   }
+}
+
+export type LateReplyWatchOutcome =
+  | 'delivered'
+  | 'already-delivered'
+  | 'settled-without-reply'
+  | 'expired'
+  | 'cancelled'
+  | 'unavailable'
+
+export interface LateReplyWatchOptions {
+  signal: AbortSignal
+  /** Upper bound for background polling, e.g. 30 minutes. */
+  timeoutMs: number
+  pollMs?: number
+  onLateReply: (text: string) => Promise<void> | void
+}
+
+function isBaselineMatch(
+  baseline: LateReplyTurnSnapshot[],
+  entries: OrcaReadEntry[],
+  overlap: number
+): boolean {
+  return baseline.slice(-overlap).every((e, i) =>
+    e.kind === entries[i]?.kind && e.role === entries[i]?.role && e.text === entries[i]?.text
+  )
+}
+
+/**
+ * Keeps polling a timed-out Orca session in the background and reports the
+ * turn's final assistant reply at most once. The turn is located exactly like
+ * the foreground poll loop (mail subject for chat mail, rolling-window overlap
+ * for terminal input), so a reply that was already streamed before the timeout
+ * is not sent again.
+ */
+export async function watchForLateReply(
+  ctx: LateReplyContext,
+  opts: LateReplyWatchOptions
+): Promise<LateReplyWatchOutcome> {
+  const orcaBin = await resolveOrcaBinary()
+  if (!orcaBin) return 'unavailable'
+  const deadline = Date.now() + Math.max(0, opts.timeoutMs)
+  const pollMs = Math.max(1000, opts.pollMs ?? 5000)
+  let missingSession = 0
+  let missingPlace = 0
+
+  while (!opts.signal.aborted && Date.now() < deadline) {
+    await sleep(pollMs, opts.signal)
+    if (opts.signal.aborted) break
+
+    const { show, read } = await inspectSession(orcaBin, ctx.orcaSessionId, opts.signal, ctx.environment)
+    if (!show || !read) {
+      missingSession += 1
+      if (missingSession >= 3) return 'unavailable'
+      continue
+    }
+    missingSession = 0
+
+    const places = show.places ?? []
+    const place =
+      places.find(
+        (p) => p.orcaSessionId && normalizeUuid(p.orcaSessionId) === ctx.orcaSessionId
+      ) ??
+      places.find(
+        (p) =>
+          p.kind === ctx.orcaSurface &&
+          (!ctx.agentId || p.agent === ctx.agentId) &&
+          (!ctx.worktreeId || !p.worktreeId || p.worktreeId === ctx.worktreeId)
+      )
+    if (!place) {
+      missingPlace += 1
+      if (missingPlace >= 3) return 'unavailable'
+      continue
+    }
+    missingPlace = 0
+
+    const entries = read.entries ?? []
+    let start = 0
+    if (!ctx.mailSubject && ctx.terminalBaseline.length) {
+      let overlap = Math.min(entries.length, ctx.terminalBaseline.length)
+      while (overlap && !isBaselineMatch(ctx.terminalBaseline, entries, overlap)) overlap--
+      start = overlap
+    }
+    const userIdx = entries.findIndex(
+      (e, i) =>
+        i >= start &&
+        e.kind === 'message' &&
+        e.role === 'user' &&
+        (!ctx.mailSubject || Boolean(e.text?.split('\n').includes(`Subject: ${ctx.mailSubject}`)))
+    )
+    if (userIdx < 0) continue
+
+    const later = entries.slice(userIdx + 1)
+    const nextUser = later.findIndex((e) => e.kind === 'message' && e.role === 'user')
+    const afterUser = nextUser < 0 ? later : later.slice(0, nextUser)
+    // Same semantics as the foreground poll loop: only the last assistant
+    // message is the user-facing reply; earlier ones are process notes.
+    const assistantEntries = afterUser
+      .filter((e) => e.kind === 'message' && e.role === 'assistant' && typeof e.text === 'string')
+      .map((e) => e.text!.trim())
+      .filter(Boolean)
+    const assistantText = assistantEntries.length > 0
+      ? assistantEntries[assistantEntries.length - 1]!
+      : ''
+
+    const placeState = place.state
+    if (placeState === 'working' || read.state === 'working') continue
+    if (placeState === 'blocked' || placeState === 'waiting') continue
+    if (placeState !== 'done') continue
+
+    if (assistantText) {
+      if (assistantText === ctx.lastStreamed) return 'already-delivered'
+      await opts.onLateReply(assistantText)
+      return 'delivered'
+    }
+    // Settled without any assistant text: only an explicit error ends the turn.
+    if (afterUser.some((e) => e.kind === 'error' && typeof e.text === 'string')) {
+      return 'settled-without-reply'
+    }
+  }
+
+  return opts.signal.aborted ? 'cancelled' : 'expired'
 }

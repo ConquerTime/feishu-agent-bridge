@@ -9,12 +9,13 @@ import { spawnSync } from 'node:child_process'
 // the test entry with esbuild first so both toolchains agree on resolution.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const outDir = path.join(root, 'node_modules', '.cache', 'fab-tests')
-const outfile = path.join(outDir, 'bridge.test.mjs')
+const testFiles = ['bridge.test.ts', 'cardBuilder.test.ts']
 
 await mkdir(outDir, { recursive: true })
 await esbuild.build({
-  entryPoints: [path.join(root, 'test/bridge.test.ts')],
-  outfile,
+  entryPoints: testFiles.map((file) => path.join(root, 'test', file)),
+  outdir: outDir,
+  outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -24,9 +25,15 @@ await esbuild.build({
   external: ['@larksuiteoapi/node-sdk', 'cross-spawn', 'which']
 })
 
-const result = spawnSync(process.execPath, ['--test', outfile], {
-  cwd: root,
-  stdio: 'inherit',
-  env: process.env
-})
+// node --test runs each file in its own process, keeping module-wide state
+// (e.g. the card 2.0 downgrade latch) isolated between test files.
+const result = spawnSync(
+  process.execPath,
+  ['--test', ...testFiles.map((file) => path.join(outDir, file.replace(/\.ts$/, '.mjs')))],
+  {
+    cwd: root,
+    stdio: 'inherit',
+    env: process.env
+  }
+)
 process.exit(result.status ?? 1)

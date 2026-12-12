@@ -7,6 +7,20 @@ import type { UploadedReplyImage } from './outboundMedia'
 
 const MAX_CARD_MARKDOWN_LEN = 24_000
 
+/**
+ * Card JSON 2.0 is the default. Set FEISHU_CARD_V1=1 to force 1.0 cards with
+ * `normalizeMarkdownForV1` (fallback for older Feishu clients).
+ *
+ * The latch below is set once Feishu rejects a 2.0 payload; from then on every
+ * card is built as 1.0 so streaming patches stay valid.
+ */
+let cardV2Disabled = false
+
+function cardV1EnvForced(): boolean {
+  const flag = process.env.FEISHU_CARD_V1
+  return flag === '1' || flag === 'true'
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -14,6 +28,80 @@ function sleep(ms: number): Promise<void> {
 function truncateCardText(text: string): string {
   if (text.length <= MAX_CARD_MARKDOWN_LEN) return text
   return `${text.slice(0, MAX_CARD_MARKDOWN_LEN - 40)}\n\n… *(内容过长已截断)*`
+}
+
+function isTableRow(line: string): boolean {
+  return /^\s*\|.*\|\s*$/.test(line)
+}
+
+function isTableDelimiter(line: string): boolean {
+  return /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(line)
+}
+
+/**
+ * Rewrites Card JSON 1.0's limited markdown into equivalent 1.0-safe text:
+ * headings become bold lines, tables become fenced code blocks, and block
+ * quotes use a "▎" marker. Content inside fenced code blocks is untouched.
+ */
+export function normalizeMarkdownForV1(md: string): string {
+  const lines = md.split('\n')
+  const out: string[] = []
+  let inFence = false
+  let fenceMarker = ''
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i]!
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]![0]!
+      if (!inFence) {
+        inFence = true
+        fenceMarker = marker
+      } else if (marker === fenceMarker) {
+        inFence = false
+        fenceMarker = ''
+      }
+      out.push(line)
+      i += 1
+      continue
+    }
+    if (inFence) {
+      out.push(line)
+      i += 1
+      continue
+    }
+
+    if (isTableRow(line) && i + 1 < lines.length && isTableDelimiter(lines[i + 1]!)) {
+      const table = [line, lines[i + 1]!]
+      i += 2
+      while (i < lines.length && isTableRow(lines[i]!)) {
+        table.push(lines[i]!)
+        i += 1
+      }
+      out.push('```', ...table, '```')
+      continue
+    }
+
+    const heading = line.match(/^#{1,6}\s+(.*)$/)
+    if (heading) {
+      out.push(`**▍${heading[1]!.trim()}**`)
+      i += 1
+      continue
+    }
+
+    const quote = line.match(/^(\s*)(>+)\s?(.*)$/)
+    if (quote) {
+      out.push(`${quote[1]!}${'▎'.repeat(quote[2]!.length)}${quote[3]!}`)
+      i += 1
+      continue
+    }
+
+    out.push(line)
+    i += 1
+  }
+
+  return out.join('\n')
 }
 
 export function formatProcessNotes(notes: string[]): string {
@@ -286,7 +374,7 @@ export function buildReplyCard(params: ReplyCardOptions): string {
     config.streaming_mode = params.streamingMode
   }
 
-  return JSON.stringify({
+  const cardJson = JSON.stringify({
     schema: '2.0',
     config,
     header: {
@@ -297,6 +385,7 @@ export function buildReplyCard(params: ReplyCardOptions): string {
       elements
     }
   })
+  return isCardV2Disabled() ? downgradeCardJsonToV1(cardJson) : cardJson
 }
 
 export function buildProactiveAlertCard(params: {
@@ -314,7 +403,7 @@ export function buildProactiveAlertCard(params: {
     ? `Orca 会话 \`${params.sessionId.slice(0, 8)}\` 已完成执行，你可以继续发送消息查看结果或下达下一步指令。`
     : `Orca 会话 \`${params.sessionId.slice(0, 8)}\` 当前处于 **${params.status}** 状态，需要你在 Orca 中确认或输入。`
 
-  return JSON.stringify({
+  const cardJson = JSON.stringify({
     schema: '2.0',
     config: {
       wide_screen_mode: true,
@@ -333,6 +422,102 @@ export function buildProactiveAlertCard(params: {
       ]
     }
   })
+  return isCardV2Disabled() ? downgradeCardJsonToV1(cardJson) : cardJson
+}
+
+export function isCardV2Disabled(): boolean {
+  return cardV2Disabled || cardV1EnvForced()
+}
+
+/** Converts one Card JSON 2.0 element into 1.0-safe elements. */
+function downgradeElementToV1(el: Record<string, unknown>): Record<string, unknown>[] {
+  if (el.tag === 'markdown' && typeof el.content === 'string') {
+    // The grey-markdown footer is 2.0's replacement for the 1.0 `note` element.
+    const greyFooter = el.content.match(/^<font color='grey'>([\s\S]*)<\/font>$/)
+    if (greyFooter) {
+      return [{ tag: 'note', elements: [{ tag: 'plain_text', content: greyFooter[1]! }] }]
+    }
+    const out = { ...el }
+    delete out.element_id
+    out.content = normalizeMarkdownForV1(el.content)
+    return [out]
+  }
+  if (el.tag === 'collapsible_panel') {
+    // 1.0 has no collapsible panel: flatten to a bold heading plus its content.
+    const header = el.header as { title?: { content?: string } } | undefined
+    const inner = Array.isArray(el.elements) ? (el.elements as Record<string, unknown>[]) : []
+    const out: Record<string, unknown>[] = []
+    if (header?.title?.content) {
+      out.push({ tag: 'markdown', content: `**${header.title.content}**` })
+    }
+    for (const child of inner) out.push(...downgradeElementToV1(child))
+    return out
+  }
+  if (el.tag === 'column_set') {
+    // 2.0 button columns become a 1.0 `action` row; `behaviors` callbacks
+    // carry the same payload as a 1.0 button's `value`.
+    const columns = Array.isArray(el.columns) ? (el.columns as Record<string, unknown>[]) : []
+    const actions: Record<string, unknown>[] = []
+    for (const col of columns) {
+      const children = Array.isArray(col.elements) ? (col.elements as Record<string, unknown>[]) : []
+      for (const child of children) {
+        if (child.tag !== 'button') continue
+        const behaviors = Array.isArray(child.behaviors)
+          ? (child.behaviors as Array<{ type?: string; value?: unknown }>)
+          : []
+        const callback = behaviors.find((b) => b.type === 'callback')
+        const button = { ...child }
+        delete button.behaviors
+        if (callback?.value !== undefined) button.value = callback.value
+        actions.push(button)
+      }
+    }
+    return actions.length > 0 ? [{ tag: 'action', actions }] : []
+  }
+  if (el.tag === 'select_static') {
+    const behaviors = Array.isArray(el.behaviors)
+      ? (el.behaviors as Array<{ type?: string; value?: unknown }>)
+      : []
+    const callback = behaviors.find((b) => b.type === 'callback')
+    const out = { ...el }
+    delete out.behaviors
+    if (callback?.value !== undefined) out.value = callback.value
+    return [out]
+  }
+  if (el.tag === 'img') {
+    const out = { ...el }
+    delete out.preview
+    return [out]
+  }
+  return [el]
+}
+
+/**
+ * Converts a Card JSON 2.0 payload into a 1.0 payload so it can be retried
+ * after Feishu rejects the 2.0 schema. Returns the input unchanged when it is
+ * not a 2.0 card.
+ */
+export function downgradeCardJsonToV1(cardJson: string): string {
+  let card: Record<string, unknown>
+  try {
+    card = JSON.parse(cardJson) as Record<string, unknown>
+  } catch {
+    return cardJson
+  }
+  if (!card || card.schema !== '2.0') return cardJson
+
+  const body = card.body as { elements?: unknown[] } | undefined
+  const elements = Array.isArray(body?.elements) ? body.elements : []
+  const v1Elements = elements.flatMap((element) =>
+    downgradeElementToV1(element as Record<string, unknown>)
+  )
+
+  const v1: Record<string, unknown> = {
+    config: { wide_screen_mode: true, update_multi: true },
+    elements: v1Elements
+  }
+  if (card.header) v1.header = card.header
+  return JSON.stringify(v1)
 }
 
 export function buildConfirmCard(params: {
@@ -445,28 +630,54 @@ export async function sendTextReply(
 
 export async function sendCardReply(
   client: Lark.Client,
-  params: { chatId: string; replyToMessageId?: string; replyInThread?: boolean; cardJson: string }
+  params: {
+    chatId: string
+    replyToMessageId?: string
+    replyInThread?: boolean
+    cardJson: string
+    onWarn?: (message: string) => void
+  }
 ): Promise<string | undefined> {
-  if (params.replyToMessageId) {
+  const send = async (content: string): Promise<string | undefined> => {
+    if (params.replyToMessageId) {
+      const res = await withFeishuRetry(() =>
+        client.im.v1.message.reply({
+          path: { message_id: params.replyToMessageId! },
+          data: {
+            msg_type: 'interactive',
+            content,
+            ...(params.replyInThread ? { reply_in_thread: true } : {})
+          }
+        })
+      )
+      return res?.data?.message_id
+    }
     const res = await withFeishuRetry(() =>
-      client.im.v1.message.reply({
-        path: { message_id: params.replyToMessageId! },
-        data: {
-          msg_type: 'interactive',
-          content: params.cardJson,
-          ...(params.replyInThread ? { reply_in_thread: true } : {})
-        }
+      client.im.v1.message.create({
+        params: { receive_id_type: 'chat_id' },
+        data: { receive_id: params.chatId, msg_type: 'interactive', content }
       })
     )
     return res?.data?.message_id
   }
-  const res = await withFeishuRetry(() =>
-    client.im.v1.message.create({
-      params: { receive_id_type: 'chat_id' },
-      data: { receive_id: params.chatId, msg_type: 'interactive', content: params.cardJson }
-    })
-  )
-  return res?.data?.message_id
+
+  try {
+    return await send(params.cardJson)
+  } catch (err) {
+    const fallback = downgradeCardJsonToV1(params.cardJson)
+    if (fallback === params.cardJson) throw err
+    const reason = err instanceof Error ? err.message : String(err)
+    const warning = `Card JSON 2.0 send failed (${reason}); retrying as 1.0.`
+    if (params.onWarn) params.onWarn(warning)
+    else console.warn(`[feishu-card] ${warning}`)
+    try {
+      const messageId = await send(fallback)
+      cardV2Disabled = true
+      return messageId
+    } catch {
+      throw err
+    }
+  }
 }
 
 export async function patchCardMessage(

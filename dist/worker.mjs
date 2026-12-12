@@ -28874,13 +28874,13 @@ var require_lib3 = __commonJS({
       Domain2[Domain2["Lark"] = 1] = "Lark";
     })(exports.Domain || (exports.Domain = {}));
     exports.LoggerLevel = void 0;
-    (function(LoggerLevel3) {
-      LoggerLevel3[LoggerLevel3["fatal"] = 0] = "fatal";
-      LoggerLevel3[LoggerLevel3["error"] = 1] = "error";
-      LoggerLevel3[LoggerLevel3["warn"] = 2] = "warn";
-      LoggerLevel3[LoggerLevel3["info"] = 3] = "info";
-      LoggerLevel3[LoggerLevel3["debug"] = 4] = "debug";
-      LoggerLevel3[LoggerLevel3["trace"] = 5] = "trace";
+    (function(LoggerLevel4) {
+      LoggerLevel4[LoggerLevel4["fatal"] = 0] = "fatal";
+      LoggerLevel4[LoggerLevel4["error"] = 1] = "error";
+      LoggerLevel4[LoggerLevel4["warn"] = 2] = "warn";
+      LoggerLevel4[LoggerLevel4["info"] = 3] = "info";
+      LoggerLevel4[LoggerLevel4["debug"] = 4] = "debug";
+      LoggerLevel4[LoggerLevel4["trace"] = 5] = "trace";
     })(exports.LoggerLevel || (exports.LoggerLevel = {}));
     var CEventType = Symbol("event-type");
     var CTenantKey = Symbol("tenant-key");
@@ -122638,7 +122638,7 @@ var require_lib3 = __commonJS({
         });
       }
     };
-    var Client3 = class extends Client$1 {
+    var Client4 = class extends Client$1 {
       static {
         __name(this, "Client");
       }
@@ -127975,7 +127975,7 @@ ${lines.join("\n")}
         this.connected = false;
         this.opts = opts;
         this.logger = new LoggerProxy((_a = opts.loggerLevel) !== null && _a !== void 0 ? _a : exports.LoggerLevel.info, (_b = opts.logger) !== null && _b !== void 0 ? _b : defaultLogger);
-        this.rawClient = new Client3({
+        this.rawClient = new Client4({
           appId: opts.appId,
           appSecret: opts.appSecret,
           domain: (_c = opts.domain) !== null && _c !== void 0 ? _c : exports.Domain.Feishu,
@@ -128495,7 +128495,7 @@ ${lines.join("\n")}
     exports.CAppTicket = CAppTicket;
     exports.CTenantAccessToken = CTenantAccessToken;
     exports.CardActionHandler = CardActionHandler;
-    exports.Client = Client3;
+    exports.Client = Client4;
     exports.ClientAssertionError = ClientAssertionError;
     exports.DefaultCache = DefaultCache;
     exports.EventDispatcher = EventDispatcher2;
@@ -134710,11 +134710,88 @@ ${FEISHU_RULES}`;
       text: lastStreamed,
       steps: latestSteps,
       processNotes: latestNotes,
-      error: params.signal.aborted ? "Task stopped or timed out." : "Task timed out."
+      error: params.signal.aborted ? "Task stopped or timed out." : "Task timed out.",
+      lateReply: {
+        orcaSessionId: activeBinding.orcaSessionId,
+        orcaSurface: activeBinding.orcaSurface,
+        worktreeId: wt.id,
+        agentId: resolvedAgentForPoll,
+        environment: envName,
+        mailSubject,
+        terminalBaseline,
+        lastStreamed
+      }
     }
   };
 }
 __name(runViaOrcaWorkspaceSession, "runViaOrcaWorkspaceSession");
+function isBaselineMatch(baseline, entries, overlap) {
+  return baseline.slice(-overlap).every(
+    (e, i) => e.kind === entries[i]?.kind && e.role === entries[i]?.role && e.text === entries[i]?.text
+  );
+}
+__name(isBaselineMatch, "isBaselineMatch");
+async function watchForLateReply(ctx, opts) {
+  const orcaBin = await resolveOrcaBinary();
+  if (!orcaBin) return "unavailable";
+  const deadline = Date.now() + Math.max(0, opts.timeoutMs);
+  const pollMs = Math.max(1e3, opts.pollMs ?? 5e3);
+  let missingSession = 0;
+  let missingPlace = 0;
+  while (!opts.signal.aborted && Date.now() < deadline) {
+    await sleep(pollMs, opts.signal);
+    if (opts.signal.aborted) break;
+    const { show, read } = await inspectSession(orcaBin, ctx.orcaSessionId, opts.signal, ctx.environment);
+    if (!show || !read) {
+      missingSession += 1;
+      if (missingSession >= 3) return "unavailable";
+      continue;
+    }
+    missingSession = 0;
+    const places = show.places ?? [];
+    const place = places.find(
+      (p) => p.orcaSessionId && normalizeUuid(p.orcaSessionId) === ctx.orcaSessionId
+    ) ?? places.find(
+      (p) => p.kind === ctx.orcaSurface && (!ctx.agentId || p.agent === ctx.agentId) && (!ctx.worktreeId || !p.worktreeId || p.worktreeId === ctx.worktreeId)
+    );
+    if (!place) {
+      missingPlace += 1;
+      if (missingPlace >= 3) return "unavailable";
+      continue;
+    }
+    missingPlace = 0;
+    const entries = read.entries ?? [];
+    let start = 0;
+    if (!ctx.mailSubject && ctx.terminalBaseline.length) {
+      let overlap = Math.min(entries.length, ctx.terminalBaseline.length);
+      while (overlap && !isBaselineMatch(ctx.terminalBaseline, entries, overlap)) overlap--;
+      start = overlap;
+    }
+    const userIdx = entries.findIndex(
+      (e, i) => i >= start && e.kind === "message" && e.role === "user" && (!ctx.mailSubject || Boolean(e.text?.split("\n").includes(`Subject: ${ctx.mailSubject}`)))
+    );
+    if (userIdx < 0) continue;
+    const later = entries.slice(userIdx + 1);
+    const nextUser = later.findIndex((e) => e.kind === "message" && e.role === "user");
+    const afterUser = nextUser < 0 ? later : later.slice(0, nextUser);
+    const assistantEntries = afterUser.filter((e) => e.kind === "message" && e.role === "assistant" && typeof e.text === "string").map((e) => e.text.trim()).filter(Boolean);
+    const assistantText = assistantEntries.length > 0 ? assistantEntries[assistantEntries.length - 1] : "";
+    const placeState = place.state;
+    if (placeState === "working" || read.state === "working") continue;
+    if (placeState === "blocked" || placeState === "waiting") continue;
+    if (placeState !== "done") continue;
+    if (assistantText) {
+      if (assistantText === ctx.lastStreamed) return "already-delivered";
+      await opts.onLateReply(assistantText);
+      return "delivered";
+    }
+    if (afterUser.some((e) => e.kind === "error" && typeof e.text === "string")) {
+      return "settled-without-reply";
+    }
+  }
+  return opts.signal.aborted ? "cancelled" : "expired";
+}
+__name(watchForLateReply, "watchForLateReply");
 
 // src/worker/agents/adapters.ts
 var OrcaAgentAdapter = class {
@@ -135610,218 +135687,10 @@ var FeishuBotManager = class {
   }
 };
 
-// src/worker/feishu/qrOnboarding.ts
+// src/worker/feishu/pushServer.ts
 var Lark3 = __toESM(require_lib3(), 1);
-var import_qrcode = __toESM(require_lib4(), 1);
-import { randomUUID as randomUUID2 } from "node:crypto";
-var QrOnboardingManager = class {
-  static {
-    __name(this, "QrOnboardingManager");
-  }
-  sessions = /* @__PURE__ */ new Map();
-  logs;
-  emitUpdate;
-  constructor(logs, emitUpdate) {
-    this.logs = logs;
-    this.emitUpdate = emitUpdate;
-  }
-  async start(input) {
-    const sessionId = randomUUID2();
-    const controller = new AbortController();
-    this.sessions.set(sessionId, controller);
-    const accountDomain = input.domain === "lark" ? "accounts.larksuite.com" : "accounts.feishu.cn";
-    return new Promise((resolve, reject) => {
-      let qrResolved = false;
-      const regPromise = Lark3.registerApp({
-        domain: accountDomain,
-        larkDomain: "accounts.larksuite.com",
-        source: "orca-feishu-agent-bridge",
-        signal: controller.signal,
-        appPreset: {
-          name: input.botName?.trim() || "Orca Agent ({user})",
-          desc: "Connect Feishu / Lark messages to local Orca Coding Agents"
-        },
-        addons: {
-          scopes: {
-            tenant: [
-              "im:message",
-              "im:message.p2p_msg:readonly",
-              "im:message.group_at_msg:readonly",
-              "im:message:send_as_bot",
-              "im:resource",
-              "cardkit:card:write",
-              "speech_to_text:speech"
-            ]
-          },
-          events: {
-            items: {
-              tenant: ["im.message.receive_v1"]
-            }
-          },
-          callbacks: {
-            items: ["card.action.trigger"]
-          }
-        },
-        onQRCodeReady: /* @__PURE__ */ __name(async ({ url: url2, expireIn }) => {
-          try {
-            const qrDataUri = await import_qrcode.default.toDataURL(url2, {
-              width: 240,
-              margin: 1,
-              errorCorrectionLevel: "M"
-            });
-            qrResolved = true;
-            resolve({
-              sessionId,
-              authUrl: url2,
-              qrDataUri,
-              expireIn
-            });
-          } catch (err) {
-            qrResolved = true;
-            reject(err);
-          }
-        }, "onQRCodeReady"),
-        onStatusChange: /* @__PURE__ */ __name((info) => {
-          this.emitUpdate({
-            sessionId,
-            status: info.status
-          });
-        }, "onStatusChange")
-      });
-      regPromise.then(async (res) => {
-        this.sessions.delete(sessionId);
-        this.logs.registerSecret(res.client_secret);
-        const finalDomain = res.user_info?.tenant_brand === "lark" ? "lark" : input.domain;
-        this.logs.info(
-          "feishu",
-          `QR bot registration succeeded: App ID ${res.client_id} (${finalDomain})`
-        );
-        const botCheck = await testFeishuConnection({
-          domain: finalDomain,
-          appId: res.client_id,
-          appSecret: res.client_secret
-        }).catch(() => null);
-        this.emitUpdate({
-          sessionId,
-          status: "success",
-          domain: finalDomain,
-          appId: res.client_id,
-          appSecret: res.client_secret,
-          ...res.user_info?.open_id ? { userOpenId: res.user_info.open_id } : {},
-          ...botCheck?.botName ? { botName: botCheck.botName } : {},
-          ...botCheck?.botOpenId ? { botOpenId: botCheck.botOpenId } : {},
-          ...botCheck?.avatarDataUri ? { avatarDataUri: botCheck.avatarDataUri } : {}
-        });
-      }).catch((err) => {
-        this.sessions.delete(sessionId);
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!qrResolved) {
-          reject(err);
-          return;
-        }
-        if (controller.signal.aborted || msg.includes("abort")) {
-          return;
-        }
-        this.logs.warn("feishu", `QR bot registration ended: ${msg}`);
-        this.emitUpdate({
-          sessionId,
-          status: "error",
-          error: msg
-        });
-      });
-    });
-  }
-  cancel(sessionId) {
-    const ctrl = this.sessions.get(sessionId);
-    if (ctrl) {
-      ctrl.abort();
-      this.sessions.delete(sessionId);
-    }
-  }
-  cancelAll() {
-    for (const ctrl of this.sessions.values()) {
-      ctrl.abort();
-    }
-    this.sessions.clear();
-  }
-};
-
-// src/worker/pipeline.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
-
-// src/worker/agents/orcaArtifacts.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { createServer } from "node:http";
 import { unlink, writeFile as writeFile2 } from "node:fs/promises";
-import os3 from "node:os";
-import path5 from "node:path";
-var DEFAULT_SHARE_TIMEOUT_MS = 3e4;
-function sanitizeFilename(title) {
-  const cleaned = title.replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
-  return cleaned || "reply";
-}
-__name(sanitizeFilename, "sanitizeFilename");
-function extractShareResult(stdout) {
-  const trimmed = stdout.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = JSON.parse(trimmed);
-    const candidate = parsed.result && typeof parsed.result === "object" && !Array.isArray(parsed.result) ? parsed.result : parsed;
-    const url2 = typeof candidate.url === "string" && candidate.url || typeof candidate.shareUrl === "string" && candidate.shareUrl || typeof candidate.link === "string" && candidate.link || "";
-    if (url2) {
-      const id = typeof candidate.id === "string" && candidate.id || typeof candidate.artifactId === "string" && candidate.artifactId || void 0;
-      return id ? { url: url2, id } : { url: url2 };
-    }
-  } catch {
-  }
-  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/);
-  if (urlMatch) {
-    return { url: urlMatch[0] };
-  }
-  return null;
-}
-__name(extractShareResult, "extractShareResult");
-async function shareOrcaArtifact(params) {
-  const orcaBin = await resolveOrcaBinary();
-  if (!orcaBin) return null;
-  const title = params.title.trim() || "Feishu Bridge Reply";
-  const body = params.markdown.trim();
-  if (!body) return null;
-  const content = /^#\s/.test(body) ? body : `# ${title}
-
-${body}
-`;
-  const tmpFile = path5.join(
-    os3.tmpdir(),
-    `fab-artifact-${sanitizeFilename(title)}-${randomUUID3().slice(0, 8)}.md`
-  );
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), DEFAULT_SHARE_TIMEOUT_MS);
-  const onExternalAbort = /* @__PURE__ */ __name(() => controller.abort(), "onExternalAbort");
-  if (params.signal) {
-    if (params.signal.aborted) {
-      clearTimeout(timer);
-      return null;
-    }
-    params.signal.addEventListener("abort", onExternalAbort, { once: true });
-  }
-  try {
-    await writeFile2(tmpFile, content, "utf8");
-    const res = await spawnCli({
-      binaryPath: orcaBin,
-      args: ["artifacts", "share", tmpFile, "--json"],
-      signal: controller.signal
-    });
-    if (res.aborted || res.exitCode !== 0) return null;
-    return extractShareResult(res.stdout);
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    params.signal?.removeEventListener("abort", onExternalAbort);
-    await unlink(tmpFile).catch(() => void 0);
-  }
-}
-__name(shareOrcaArtifact, "shareOrcaArtifact");
 
 // src/worker/feishu/followUp.ts
 function stripStreamingFollowUps(text) {
@@ -135880,6 +135749,12 @@ __name(pushFeishuFollowUps, "pushFeishuFollowUps");
 
 // src/worker/feishu/cardBuilder.ts
 var MAX_CARD_MARKDOWN_LEN = 24e3;
+var cardV2Disabled = false;
+function cardV1EnvForced() {
+  const flag = process.env.FEISHU_CARD_V1;
+  return flag === "1" || flag === "true";
+}
+__name(cardV1EnvForced, "cardV1EnvForced");
 function sleep3(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -135891,6 +135766,69 @@ function truncateCardText(text) {
 \u2026 *(\u5185\u5BB9\u8FC7\u957F\u5DF2\u622A\u65AD)*`;
 }
 __name(truncateCardText, "truncateCardText");
+function isTableRow(line) {
+  return /^\s*\|.*\|\s*$/.test(line);
+}
+__name(isTableRow, "isTableRow");
+function isTableDelimiter(line) {
+  return /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/.test(line);
+}
+__name(isTableDelimiter, "isTableDelimiter");
+function normalizeMarkdownForV1(md) {
+  const lines = md.split("\n");
+  const out = [];
+  let inFence = false;
+  let fenceMarker = "";
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = marker;
+      } else if (marker === fenceMarker) {
+        inFence = false;
+        fenceMarker = "";
+      }
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    if (isTableRow(line) && i + 1 < lines.length && isTableDelimiter(lines[i + 1])) {
+      const table = [line, lines[i + 1]];
+      i += 2;
+      while (i < lines.length && isTableRow(lines[i])) {
+        table.push(lines[i]);
+        i += 1;
+      }
+      out.push("```", ...table, "```");
+      continue;
+    }
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (heading) {
+      out.push(`**\u258D${heading[1].trim()}**`);
+      i += 1;
+      continue;
+    }
+    const quote2 = line.match(/^(\s*)(>+)\s?(.*)$/);
+    if (quote2) {
+      out.push(`${quote2[1]}${"\u258E".repeat(quote2[2].length)}${quote2[3]}`);
+      i += 1;
+      continue;
+    }
+    out.push(line);
+    i += 1;
+  }
+  return out.join("\n");
+}
+__name(normalizeMarkdownForV1, "normalizeMarkdownForV1");
 function formatProcessNotes(notes) {
   if (!notes || notes.length === 0) return "";
   return notes.map((note, idx) => `**\u8FC7\u7A0B ${idx + 1}**
@@ -136080,7 +136018,7 @@ function buildReplyCard(params) {
   if (params.streamingMode !== void 0) {
     config.streaming_mode = params.streamingMode;
   }
-  return JSON.stringify({
+  const cardJson = JSON.stringify({
     schema: "2.0",
     config,
     header: {
@@ -136091,6 +136029,7 @@ function buildReplyCard(params) {
       elements
     }
   });
+  return isCardV2Disabled() ? downgradeCardJsonToV1(cardJson) : cardJson;
 }
 __name(buildReplyCard, "buildReplyCard");
 function buildProactiveAlertCard(params) {
@@ -136098,7 +136037,7 @@ function buildProactiveAlertCard(params) {
   const template = isDone ? "green" : "orange";
   const title = isDone ? `\u2705 ${params.botName} \xB7 Orca \u4EFB\u52A1\u5DF2\u5B8C\u6210` : `\u26A0\uFE0F ${params.botName} \xB7 Orca \u667A\u80FD\u4F53\u7B49\u5F85\u4ECB\u5165`;
   const defaultBody = isDone ? `Orca \u4F1A\u8BDD \`${params.sessionId.slice(0, 8)}\` \u5DF2\u5B8C\u6210\u6267\u884C\uFF0C\u4F60\u53EF\u4EE5\u7EE7\u7EED\u53D1\u9001\u6D88\u606F\u67E5\u770B\u7ED3\u679C\u6216\u4E0B\u8FBE\u4E0B\u4E00\u6B65\u6307\u4EE4\u3002` : `Orca \u4F1A\u8BDD \`${params.sessionId.slice(0, 8)}\` \u5F53\u524D\u5904\u4E8E **${params.status}** \u72B6\u6001\uFF0C\u9700\u8981\u4F60\u5728 Orca \u4E2D\u786E\u8BA4\u6216\u8F93\u5165\u3002`;
-  return JSON.stringify({
+  const cardJson = JSON.stringify({
     schema: "2.0",
     config: {
       wide_screen_mode: true,
@@ -136117,8 +136056,88 @@ function buildProactiveAlertCard(params) {
       ]
     }
   });
+  return isCardV2Disabled() ? downgradeCardJsonToV1(cardJson) : cardJson;
 }
 __name(buildProactiveAlertCard, "buildProactiveAlertCard");
+function isCardV2Disabled() {
+  return cardV2Disabled || cardV1EnvForced();
+}
+__name(isCardV2Disabled, "isCardV2Disabled");
+function downgradeElementToV1(el) {
+  if (el.tag === "markdown" && typeof el.content === "string") {
+    const greyFooter = el.content.match(/^<font color='grey'>([\s\S]*)<\/font>$/);
+    if (greyFooter) {
+      return [{ tag: "note", elements: [{ tag: "plain_text", content: greyFooter[1] }] }];
+    }
+    const out = { ...el };
+    delete out.element_id;
+    out.content = normalizeMarkdownForV1(el.content);
+    return [out];
+  }
+  if (el.tag === "collapsible_panel") {
+    const header = el.header;
+    const inner = Array.isArray(el.elements) ? el.elements : [];
+    const out = [];
+    if (header?.title?.content) {
+      out.push({ tag: "markdown", content: `**${header.title.content}**` });
+    }
+    for (const child of inner) out.push(...downgradeElementToV1(child));
+    return out;
+  }
+  if (el.tag === "column_set") {
+    const columns = Array.isArray(el.columns) ? el.columns : [];
+    const actions = [];
+    for (const col of columns) {
+      const children = Array.isArray(col.elements) ? col.elements : [];
+      for (const child of children) {
+        if (child.tag !== "button") continue;
+        const behaviors = Array.isArray(child.behaviors) ? child.behaviors : [];
+        const callback = behaviors.find((b) => b.type === "callback");
+        const button = { ...child };
+        delete button.behaviors;
+        if (callback?.value !== void 0) button.value = callback.value;
+        actions.push(button);
+      }
+    }
+    return actions.length > 0 ? [{ tag: "action", actions }] : [];
+  }
+  if (el.tag === "select_static") {
+    const behaviors = Array.isArray(el.behaviors) ? el.behaviors : [];
+    const callback = behaviors.find((b) => b.type === "callback");
+    const out = { ...el };
+    delete out.behaviors;
+    if (callback?.value !== void 0) out.value = callback.value;
+    return [out];
+  }
+  if (el.tag === "img") {
+    const out = { ...el };
+    delete out.preview;
+    return [out];
+  }
+  return [el];
+}
+__name(downgradeElementToV1, "downgradeElementToV1");
+function downgradeCardJsonToV1(cardJson) {
+  let card;
+  try {
+    card = JSON.parse(cardJson);
+  } catch {
+    return cardJson;
+  }
+  if (!card || card.schema !== "2.0") return cardJson;
+  const body = card.body;
+  const elements = Array.isArray(body?.elements) ? body.elements : [];
+  const v1Elements = elements.flatMap(
+    (element) => downgradeElementToV1(element)
+  );
+  const v1 = {
+    config: { wide_screen_mode: true, update_multi: true },
+    elements: v1Elements
+  };
+  if (card.header) v1.header = card.header;
+  return JSON.stringify(v1);
+}
+__name(downgradeCardJsonToV1, "downgradeCardJsonToV1");
 function buildConfirmCard(params) {
   const location = params.cwd || params.workspaceName || "(default)";
   const meta = [`**${params.agentName || "Agent"}**`, `\`${location}\``];
@@ -136202,26 +136221,45 @@ async function sendTextReply(client, params) {
 }
 __name(sendTextReply, "sendTextReply");
 async function sendCardReply(client, params) {
-  if (params.replyToMessageId) {
-    const res2 = await withFeishuRetry(
-      () => client.im.v1.message.reply({
-        path: { message_id: params.replyToMessageId },
-        data: {
-          msg_type: "interactive",
-          content: params.cardJson,
-          ...params.replyInThread ? { reply_in_thread: true } : {}
-        }
+  const send = /* @__PURE__ */ __name(async (content) => {
+    if (params.replyToMessageId) {
+      const res2 = await withFeishuRetry(
+        () => client.im.v1.message.reply({
+          path: { message_id: params.replyToMessageId },
+          data: {
+            msg_type: "interactive",
+            content,
+            ...params.replyInThread ? { reply_in_thread: true } : {}
+          }
+        })
+      );
+      return res2?.data?.message_id;
+    }
+    const res = await withFeishuRetry(
+      () => client.im.v1.message.create({
+        params: { receive_id_type: "chat_id" },
+        data: { receive_id: params.chatId, msg_type: "interactive", content }
       })
     );
-    return res2?.data?.message_id;
+    return res?.data?.message_id;
+  }, "send");
+  try {
+    return await send(params.cardJson);
+  } catch (err) {
+    const fallback = downgradeCardJsonToV1(params.cardJson);
+    if (fallback === params.cardJson) throw err;
+    const reason = err instanceof Error ? err.message : String(err);
+    const warning = `Card JSON 2.0 send failed (${reason}); retrying as 1.0.`;
+    if (params.onWarn) params.onWarn(warning);
+    else console.warn(`[feishu-card] ${warning}`);
+    try {
+      const messageId = await send(fallback);
+      cardV2Disabled = true;
+      return messageId;
+    } catch {
+      throw err;
+    }
   }
-  const res = await withFeishuRetry(
-    () => client.im.v1.message.create({
-      params: { receive_id_type: "chat_id" },
-      data: { receive_id: params.chatId, msg_type: "interactive", content: params.cardJson }
-    })
-  );
-  return res?.data?.message_id;
 }
 __name(sendCardReply, "sendCardReply");
 async function patchCardMessage(client, messageId, cardJson) {
@@ -136487,6 +136525,493 @@ var StreamingCardSession = class {
     return this.messageId;
   }
 };
+
+// src/worker/feishu/pushServer.ts
+var DEFAULT_PUSH_PORT = 47821;
+var ENDPOINT_FILE = "/tmp/feishu-agent-bridge-push.json";
+var MAX_BODY_BYTES = 256 * 1024;
+var PushError = class extends Error {
+  static {
+    __name(this, "PushError");
+  }
+  status;
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+function sendJson(res, status, payload) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.end(JSON.stringify(payload));
+}
+__name(sendJson, "sendJson");
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    const fail = /* @__PURE__ */ __name((err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    }, "fail");
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        fail(new PushError(413, "Request body is too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      if (size === 0) {
+        resolve(void 0);
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new PushError(400, "Request body must be valid JSON."));
+      }
+    });
+    req.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
+  });
+}
+__name(readJsonBody, "readJsonBody");
+function validatePushInput(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new PushError(400, "Request body must be a JSON object.");
+  }
+  const obj = raw;
+  if (typeof obj.text !== "string" || obj.text.trim().length === 0) {
+    throw new PushError(400, '"text" is required and must be a non-empty string.');
+  }
+  const format = obj.format === void 0 ? "text" : obj.format;
+  if (format !== "text" && format !== "markdown") {
+    throw new PushError(400, '"format" must be "text" or "markdown".');
+  }
+  const optionalString2 = /* @__PURE__ */ __name((key) => {
+    const value = obj[key];
+    if (value === void 0 || value === null) return void 0;
+    if (typeof value !== "string" || value.trim().length === 0) {
+      throw new PushError(400, `"${key}" must be a non-empty string when provided.`);
+    }
+    return value;
+  }, "optionalString");
+  return {
+    text: obj.text,
+    format,
+    title: optionalString2("title"),
+    chatId: optionalString2("chatId"),
+    botId: optionalString2("botId")
+  };
+}
+__name(validatePushInput, "validatePushInput");
+function buildMarkdownCard(text, title) {
+  if (isCardV2Disabled()) {
+    const card2 = {
+      config: { wide_screen_mode: true },
+      elements: [{ tag: "markdown", content: normalizeMarkdownForV1(text) }]
+    };
+    if (title) {
+      card2.header = { template: "blue", title: { tag: "plain_text", content: title } };
+    }
+    return JSON.stringify(card2);
+  }
+  const card = {
+    schema: "2.0",
+    config: { width_mode: "fill", update_multi: true },
+    body: { elements: [{ tag: "markdown", content: text }] }
+  };
+  if (title) {
+    card.header = { template: "blue", title: { tag: "plain_text", content: title } };
+  }
+  return JSON.stringify(card);
+}
+__name(buildMarkdownCard, "buildMarkdownCard");
+function listenOn(port, handler) {
+  return new Promise((resolve, reject) => {
+    const server = createServer(handler);
+    const onError = /* @__PURE__ */ __name((err) => {
+      server.off("listening", onListening);
+      server.close(() => void 0);
+      reject(err);
+    }, "onError");
+    const onListening = /* @__PURE__ */ __name(() => {
+      server.off("error", onError);
+      const address = server.address();
+      resolve({ server, port: typeof address === "object" && address ? address.port : port });
+    }, "onListening");
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, "127.0.0.1");
+  });
+}
+__name(listenOn, "listenOn");
+var PushServer = class {
+  static {
+    __name(this, "PushServer");
+  }
+  botStore;
+  sessions;
+  botManager;
+  logs;
+  server = null;
+  stopped = false;
+  constructor(params) {
+    this.botStore = params.botStore;
+    this.sessions = params.sessions;
+    this.botManager = params.botManager;
+    this.logs = params.logs;
+  }
+  start() {
+    if (this.server) return;
+    this.stopped = false;
+    void this.listen();
+  }
+  async listen() {
+    let listening = null;
+    try {
+      listening = await listenOn(DEFAULT_PUSH_PORT, (req, res) => {
+        void this.handle(req, res);
+      });
+    } catch (err) {
+      if (err.code !== "EADDRINUSE") {
+        this.logs.error("push", `Failed to start push API: ${String(err)}`);
+        return;
+      }
+      this.logs.warn(
+        "push",
+        `Port ${DEFAULT_PUSH_PORT} is in use; starting push API on an ephemeral loopback port.`
+      );
+      try {
+        listening = await listenOn(0, (req, res) => {
+          void this.handle(req, res);
+        });
+      } catch (fallbackErr) {
+        this.logs.error("push", `Failed to start push API: ${String(fallbackErr)}`);
+        return;
+      }
+    }
+    if (this.stopped) {
+      listening.server.close();
+      return;
+    }
+    this.server = listening.server;
+    const url2 = `http://127.0.0.1:${listening.port}/push`;
+    await writeFile2(
+      ENDPOINT_FILE,
+      JSON.stringify({ url: url2, port: listening.port, pid: process.pid }),
+      { mode: 384 }
+    ).catch(() => void 0);
+    this.logs.info("push", `Push API listening on ${url2}`);
+  }
+  async handle(req, res) {
+    const path9 = (req.url ?? "").split("?")[0];
+    if (path9 !== "/push") {
+      sendJson(res, 404, { ok: false, error: "Not found. Use POST /push." });
+      return;
+    }
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+      sendJson(res, 405, { ok: false, error: "Method not allowed. Use POST /push." });
+      return;
+    }
+    try {
+      const input = validatePushInput(await readJsonBody(req));
+      const result = await this.deliver(input);
+      sendJson(res, 200, { ok: true, ...result });
+    } catch (err) {
+      const status = err instanceof PushError ? err.status : 502;
+      const message = err instanceof Error ? err.message : String(err);
+      this.logs.warn("push", `Push failed: ${message}`);
+      sendJson(res, status, { ok: false, error: message });
+    }
+  }
+  resolveBot(botId) {
+    if (botId) {
+      const config2 = this.botStore.getConfig(botId);
+      if (!config2) throw new PushError(404, `Bot not found: ${botId}`);
+      return config2;
+    }
+    const configs = this.botStore.listConfigs();
+    const config = configs.find((c) => c.enabled) ?? configs[0];
+    if (!config) throw new PushError(409, "No bot is configured.");
+    return config;
+  }
+  resolveChatId(botId, chatId) {
+    if (chatId) return chatId;
+    const p2p = this.sessions.listByBot(botId).filter((s) => s.chatType === "p2p" && s.chatId);
+    const target = p2p.find((s) => s.orcaSessionId) ?? p2p[0];
+    if (!target) {
+      throw new PushError(
+        409,
+        'No bound p2p chat for this bot. Send the bot a Feishu message first, or pass "chatId".'
+      );
+    }
+    return target.chatId;
+  }
+  async resolveClient(bot) {
+    const connected = this.botManager.getClient(bot.id);
+    if (connected) return connected;
+    const secrets = await this.botStore.getSecrets(bot.id);
+    if (!secrets?.appSecret) {
+      throw new PushError(409, `Bot "${bot.name}" has no stored App Secret.`);
+    }
+    return new Lark3.Client({
+      appId: bot.appId,
+      appSecret: secrets.appSecret,
+      domain: resolveLarkDomain(bot.domain),
+      loggerLevel: Lark3.LoggerLevel.error
+    });
+  }
+  async deliver(input) {
+    const bot = this.resolveBot(input.botId);
+    const chatId = this.resolveChatId(bot.id, input.chatId);
+    const client = await this.resolveClient(bot);
+    const messageId = input.format === "markdown" ? await sendCardReply(client, {
+      chatId,
+      cardJson: buildMarkdownCard(input.text, input.title),
+      onWarn: /* @__PURE__ */ __name((message) => this.logs.warn("push", message, bot.id), "onWarn")
+    }) : await sendTextReply(client, { chatId, text: input.text });
+    if (!messageId) {
+      throw new PushError(502, "Feishu did not return a message_id.");
+    }
+    this.logs.info(
+      "push",
+      `Delivered ${input.format} message to ${chatId} (${messageId})`,
+      bot.id
+    );
+    return { botId: bot.id, chatId, messageId, format: input.format };
+  }
+  async stop() {
+    this.stopped = true;
+    const server = this.server;
+    this.server = null;
+    if (server) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+    await unlink(ENDPOINT_FILE).catch(() => void 0);
+  }
+};
+
+// src/worker/feishu/qrOnboarding.ts
+var Lark4 = __toESM(require_lib3(), 1);
+var import_qrcode = __toESM(require_lib4(), 1);
+import { randomUUID as randomUUID2 } from "node:crypto";
+var QrOnboardingManager = class {
+  static {
+    __name(this, "QrOnboardingManager");
+  }
+  sessions = /* @__PURE__ */ new Map();
+  logs;
+  emitUpdate;
+  constructor(logs, emitUpdate) {
+    this.logs = logs;
+    this.emitUpdate = emitUpdate;
+  }
+  async start(input) {
+    const sessionId = randomUUID2();
+    const controller = new AbortController();
+    this.sessions.set(sessionId, controller);
+    const accountDomain = input.domain === "lark" ? "accounts.larksuite.com" : "accounts.feishu.cn";
+    return new Promise((resolve, reject) => {
+      let qrResolved = false;
+      const regPromise = Lark4.registerApp({
+        domain: accountDomain,
+        larkDomain: "accounts.larksuite.com",
+        source: "orca-feishu-agent-bridge",
+        signal: controller.signal,
+        appPreset: {
+          name: input.botName?.trim() || "Orca Agent ({user})",
+          desc: "Connect Feishu / Lark messages to local Orca Coding Agents"
+        },
+        addons: {
+          scopes: {
+            tenant: [
+              "im:message",
+              "im:message.p2p_msg:readonly",
+              "im:message.group_at_msg:readonly",
+              "im:message:send_as_bot",
+              "im:resource",
+              "cardkit:card:write",
+              "speech_to_text:speech"
+            ]
+          },
+          events: {
+            items: {
+              tenant: ["im.message.receive_v1"]
+            }
+          },
+          callbacks: {
+            items: ["card.action.trigger"]
+          }
+        },
+        onQRCodeReady: /* @__PURE__ */ __name(async ({ url: url2, expireIn }) => {
+          try {
+            const qrDataUri = await import_qrcode.default.toDataURL(url2, {
+              width: 240,
+              margin: 1,
+              errorCorrectionLevel: "M"
+            });
+            qrResolved = true;
+            resolve({
+              sessionId,
+              authUrl: url2,
+              qrDataUri,
+              expireIn
+            });
+          } catch (err) {
+            qrResolved = true;
+            reject(err);
+          }
+        }, "onQRCodeReady"),
+        onStatusChange: /* @__PURE__ */ __name((info) => {
+          this.emitUpdate({
+            sessionId,
+            status: info.status
+          });
+        }, "onStatusChange")
+      });
+      regPromise.then(async (res) => {
+        this.sessions.delete(sessionId);
+        this.logs.registerSecret(res.client_secret);
+        const finalDomain = res.user_info?.tenant_brand === "lark" ? "lark" : input.domain;
+        this.logs.info(
+          "feishu",
+          `QR bot registration succeeded: App ID ${res.client_id} (${finalDomain})`
+        );
+        const botCheck = await testFeishuConnection({
+          domain: finalDomain,
+          appId: res.client_id,
+          appSecret: res.client_secret
+        }).catch(() => null);
+        this.emitUpdate({
+          sessionId,
+          status: "success",
+          domain: finalDomain,
+          appId: res.client_id,
+          appSecret: res.client_secret,
+          ...res.user_info?.open_id ? { userOpenId: res.user_info.open_id } : {},
+          ...botCheck?.botName ? { botName: botCheck.botName } : {},
+          ...botCheck?.botOpenId ? { botOpenId: botCheck.botOpenId } : {},
+          ...botCheck?.avatarDataUri ? { avatarDataUri: botCheck.avatarDataUri } : {}
+        });
+      }).catch((err) => {
+        this.sessions.delete(sessionId);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!qrResolved) {
+          reject(err);
+          return;
+        }
+        if (controller.signal.aborted || msg.includes("abort")) {
+          return;
+        }
+        this.logs.warn("feishu", `QR bot registration ended: ${msg}`);
+        this.emitUpdate({
+          sessionId,
+          status: "error",
+          error: msg
+        });
+      });
+    });
+  }
+  cancel(sessionId) {
+    const ctrl = this.sessions.get(sessionId);
+    if (ctrl) {
+      ctrl.abort();
+      this.sessions.delete(sessionId);
+    }
+  }
+  cancelAll() {
+    for (const ctrl of this.sessions.values()) {
+      ctrl.abort();
+    }
+    this.sessions.clear();
+  }
+};
+
+// src/worker/pipeline.ts
+import { randomUUID as randomUUID5 } from "node:crypto";
+
+// src/worker/agents/orcaArtifacts.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { unlink as unlink2, writeFile as writeFile3 } from "node:fs/promises";
+import os3 from "node:os";
+import path5 from "node:path";
+var DEFAULT_SHARE_TIMEOUT_MS = 3e4;
+function sanitizeFilename(title) {
+  const cleaned = title.replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  return cleaned || "reply";
+}
+__name(sanitizeFilename, "sanitizeFilename");
+function extractShareResult(stdout) {
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    const candidate = parsed.result && typeof parsed.result === "object" && !Array.isArray(parsed.result) ? parsed.result : parsed;
+    const url2 = typeof candidate.url === "string" && candidate.url || typeof candidate.shareUrl === "string" && candidate.shareUrl || typeof candidate.link === "string" && candidate.link || "";
+    if (url2) {
+      const id = typeof candidate.id === "string" && candidate.id || typeof candidate.artifactId === "string" && candidate.artifactId || void 0;
+      return id ? { url: url2, id } : { url: url2 };
+    }
+  } catch {
+  }
+  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/);
+  if (urlMatch) {
+    return { url: urlMatch[0] };
+  }
+  return null;
+}
+__name(extractShareResult, "extractShareResult");
+async function shareOrcaArtifact(params) {
+  const orcaBin = await resolveOrcaBinary();
+  if (!orcaBin) return null;
+  const title = params.title.trim() || "Feishu Bridge Reply";
+  const body = params.markdown.trim();
+  if (!body) return null;
+  const content = /^#\s/.test(body) ? body : `# ${title}
+
+${body}
+`;
+  const tmpFile = path5.join(
+    os3.tmpdir(),
+    `fab-artifact-${sanitizeFilename(title)}-${randomUUID3().slice(0, 8)}.md`
+  );
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DEFAULT_SHARE_TIMEOUT_MS);
+  const onExternalAbort = /* @__PURE__ */ __name(() => controller.abort(), "onExternalAbort");
+  if (params.signal) {
+    if (params.signal.aborted) {
+      clearTimeout(timer);
+      return null;
+    }
+    params.signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  try {
+    await writeFile3(tmpFile, content, "utf8");
+    const res = await spawnCli({
+      binaryPath: orcaBin,
+      args: ["artifacts", "share", tmpFile, "--json"],
+      signal: controller.signal
+    });
+    if (res.aborted || res.exitCode !== 0) return null;
+    return extractShareResult(res.stdout);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    params.signal?.removeEventListener("abort", onExternalAbort);
+    await unlink2(tmpFile).catch(() => void 0);
+  }
+}
+__name(shareOrcaArtifact, "shareOrcaArtifact");
 
 // src/worker/feishu/contextFetcher.ts
 var MAX_LINE_CHARS = 240;
@@ -137347,6 +137872,8 @@ ${userMessage}`;
 // src/worker/pipeline.ts
 var CONFIRM_TTL_MS = 5 * 60 * 1e3;
 var MAX_TASK_HISTORY = 50;
+var LATE_REPLY_WINDOW_MS = 30 * 60 * 1e3;
+var LATE_REPLY_POLL_MS = 5e3;
 function jsonClean(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -137402,6 +137929,7 @@ var MessagePipeline = class {
   runningChats = /* @__PURE__ */ new Map();
   pendingConfirms = /* @__PURE__ */ new Map();
   recentTasks = [];
+  lateWatchers = /* @__PURE__ */ new Set();
   orca;
   botStore;
   sessions;
@@ -137432,6 +137960,13 @@ var MessagePipeline = class {
         this.recentTasks.splice(i, 1);
       }
     }
+  }
+  /** Stops all background late-reply watchers (called on worker deactivate). */
+  dispose() {
+    for (const controller of this.lateWatchers) {
+      controller.abort();
+    }
+    this.lateWatchers.clear();
   }
   upsertTask(task) {
     const idx = this.recentTasks.findIndex((t) => t.id === task.id);
@@ -138178,6 +138713,74 @@ ${enriched.warnings.join("\n")}` : "";
       }
     }
   }
+  /**
+   * After a task times out, keep watching the same Orca session until the turn
+   * settles, then push its final reply back to the same Feishu chat once.
+   * Bounded by LATE_REPLY_WINDOW_MS and cancelled on worker shutdown.
+   */
+  startLateReplyWatch(params) {
+    const controller = new AbortController();
+    this.lateWatchers.add(controller);
+    const replyInThread = params.chatType === "topic";
+    this.logs.info(
+      "pipeline",
+      `Task timed out; watching Orca session ${params.context.orcaSessionId} for a late reply (up to ${LATE_REPLY_WINDOW_MS / 6e4} min)`,
+      params.bot.id
+    );
+    void watchForLateReply(params.context, {
+      signal: controller.signal,
+      timeoutMs: LATE_REPLY_WINDOW_MS,
+      pollMs: LATE_REPLY_POLL_MS,
+      onLateReply: /* @__PURE__ */ __name(async (text) => {
+        await sendCardReply(params.client, {
+          chatId: params.chatId,
+          replyToMessageId: params.replyToMessageId,
+          replyInThread,
+          cardJson: buildReplyCard({
+            title: `${params.bot.name} \xB7 \u23F3 \u8FDF\u5230\u56DE\u590D`,
+            body: text,
+            status: "done",
+            footer: `${params.agentName} \xB7 \u4EFB\u52A1\u8D85\u65F6\u540E\u8865\u53D1`
+          })
+        });
+        await this.sessions.markContextSynced(params.bot.id, params.sessionKey);
+        await this.sessions.appendTurn({
+          botId: params.bot.id,
+          sessionKey: params.sessionKey,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          senderOpenId: params.senderOpenId,
+          userText: params.prompt,
+          assistantText: text,
+          maxHistoryTurns: params.maxHistoryTurns
+        });
+        try {
+          this.orca.panels.post("bridge.sessionsUpdated", {
+            botId: params.bot.id,
+            sessions: jsonClean(this.sessions.listByBot(params.bot.id))
+          });
+        } catch {
+        }
+        this.logs.info(
+          "pipeline",
+          `Delivered late reply (${text.length} chars) after timeout`,
+          params.bot.id
+        );
+      }, "onLateReply")
+    }).then((outcome) => {
+      if (outcome === "delivered") return;
+      this.logs.info("pipeline", `Late-reply watch ended: ${outcome}`, params.bot.id);
+    }).catch((err) => {
+      this.logs.warn(
+        "pipeline",
+        `Late-reply watch failed: ${err instanceof Error ? err.message : String(err)}`,
+        params.bot.id
+      );
+    }).finally(() => {
+      this.lateWatchers.delete(controller);
+    });
+  }
   async executeAgentTask(params) {
     const adapter = this.agents.getAdapter(params.agentId);
     if (!adapter) return;
@@ -138202,7 +138805,11 @@ ${enriched.warnings.join("\n")}` : "";
     };
     this.runningChats.set(chatKey, execState);
     const timeoutMs = params.bot.timeoutSec * 1e3;
-    const timeoutTimer = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     this.botManager.adjustActiveTasks(params.bot.id, 1);
     this.upsertTask({
       id: taskId,
@@ -138364,6 +138971,24 @@ ${params.prompt}` : params.prompt;
         rawReplyText += `
 
 \u23F1\uFE0F \u5DF2\u8FBE\u5230\u4EFB\u52A1\u8D85\u65F6\u9650\u5236\uFF08${params.bot.timeoutSec}s\uFF09\u3002\u53EF\u5728\u9762\u677F\u300C\u56DE\u590D\u5F62\u6001\u4E0E\u9650\u989D\u300D\u8C03\u9AD8\u3002`;
+      }
+      const willWatchLateReply = timedOut && !result.ok && Boolean(result.lateReply);
+      if (willWatchLateReply && result.lateReply) {
+        rawReplyText += "\n\n\u672C\u8F6E\u4EFB\u52A1\u5DF2\u8D85\u65F6\uFF0CBridge \u4F1A\u7EE7\u7EED\u5173\u6CE8\u8BE5\u4F1A\u8BDD\uFF1B\u5982\u679C Agent \u7A0D\u540E\u5B8C\u6210\uFF0C\u4F1A\u7528\u300C\u23F3 \u8FDF\u5230\u56DE\u590D\u300D\u8865\u53D1\u3002";
+        this.startLateReplyWatch({
+          bot: params.bot,
+          client: params.client,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          replyToMessageId: params.replyToMessageId,
+          senderOpenId: params.senderOpenId,
+          sessionKey: params.sessionKey,
+          prompt: params.prompt,
+          agentName: adapter.displayName,
+          maxHistoryTurns: params.bot.maxHistoryTurns,
+          context: result.lateReply
+        });
       }
       const mediaOut = result.ok ? await extractAndUploadAgentMedia({
         client: params.client,
@@ -138564,7 +139189,7 @@ ${footer}`;
 
 // src/worker/store/botStore.ts
 import { randomUUID as randomUUID6 } from "node:crypto";
-import { mkdir as mkdir2, readFile as readFile3, rename as rename2, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile3, rename as rename2, writeFile as writeFile4 } from "node:fs/promises";
 import os5 from "node:os";
 import path8 from "node:path";
 var BOTS_STORAGE_KEY = "fab:bots:v1";
@@ -138721,7 +139346,7 @@ var BotStore = class {
       const dir = path8.dirname(BOTS_MIRROR_FILE);
       await mkdir2(dir, { recursive: true, mode: 448 });
       const tmp = `${BOTS_MIRROR_FILE}.${process.pid}.tmp`;
-      await writeFile3(
+      await writeFile4(
         tmp,
         JSON.stringify({ version: 1, savedAt, bots }),
         { encoding: "utf8", mode: 384 }
@@ -139140,6 +139765,13 @@ async function activate(orca) {
     }, "onRuntimeChange")
   });
   pipeline.attachBotManager(botManager);
+  const pushServer = new PushServer({
+    botStore,
+    sessions: sessionStore,
+    botManager,
+    logs
+  });
+  pushServer.start();
   let agentStatusSub;
   try {
     agentStatusSub = orca.events?.on?.(
@@ -139404,6 +140036,8 @@ async function activate(orca) {
     } catch {
     }
     qrOnboarding.cancelAll();
+    pipeline.dispose();
+    await pushServer.stop();
     botManager.stopAll();
   }, "activeTeardown");
 }

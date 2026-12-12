@@ -41,6 +41,30 @@ export interface AgentRunTask {
   signal: AbortSignal
 }
 
+/** Snapshot of an Orca session entry used to locate the timed-out turn later. */
+export interface LateReplyTurnSnapshot {
+  kind?: string
+  role?: string
+  text?: string
+}
+
+/**
+ * Where to keep looking for the final reply of a turn that outlived the task
+ * timeout. Only populated when the poll loop had already started delivering
+ * the prompt into an Orca session.
+ */
+export interface LateReplyContext {
+  orcaSessionId: string
+  orcaSurface: 'chat' | 'terminal'
+  worktreeId?: string
+  agentId: string
+  /** Orca execution environment ('local' or remote/SSH environment name/id). */
+  environment?: string
+  mailSubject?: string
+  terminalBaseline: LateReplyTurnSnapshot[]
+  lastStreamed: string
+}
+
 export interface AgentRunResult {
   text: string
   ok: boolean
@@ -51,6 +75,7 @@ export interface AgentRunResult {
   processNotes?: string[]
   exitCode?: number | null
   error?: string
+  lateReply?: LateReplyContext
 }
 
 export interface AgentAdapter {
