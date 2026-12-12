@@ -12,6 +12,14 @@ import {
 } from '../src/worker/rules/ruleEngine.ts'
 import { makeSessionKey, SessionStore } from '../src/worker/session/sessionStore.ts'
 import { spawnCli } from '../src/worker/agents/cliRunner.ts'
+import {
+  scanFollowUpReplies,
+  watchForFollowUpReplies,
+  type OrcaReadEntry,
+  type OrcaReadResult,
+  type OrcaShowResult
+} from '../src/worker/agents/orcaSessionRunner.ts'
+import type { LateReplyContext } from '../src/worker/agents/types.ts'
 import { extractAiFollowUps } from '../src/worker/feishu/followUp.ts'
 import { buildConfirmCard, buildReplyCard } from '../src/worker/feishu/cardBuilder.ts'
 import { validateBotCreateInput, ValidationError } from '../src/shared/validation.ts'
@@ -363,5 +371,229 @@ describe('Protocol runtime validation', () => {
         }),
       ValidationError
     )
+  })
+})
+
+describe('Follow-up results after a successful reply', () => {
+  const userMail = (subject: string, body = '内容'): OrcaReadEntry => ({
+    kind: 'message',
+    role: 'user',
+    text: `From: orca\nSubject: ${subject}\n\n${body}`
+  })
+  const assistant = (text: string): OrcaReadEntry => ({ kind: 'message', role: 'assistant', text })
+  const anchorTurn: OrcaReadEntry[] = [
+    userMail('Feishu subject-1', '用户问题'),
+    assistant('中间过程'),
+    assistant('当轮回复')
+  ]
+  const makeCtx = (overrides: Partial<LateReplyContext> = {}): LateReplyContext => ({
+    orcaSessionId: 'sess-1',
+    orcaSurface: 'chat',
+    agentId: 'claude',
+    environment: 'local',
+    mailSubject: 'Feishu subject-1',
+    terminalBaseline: [],
+    lastStreamed: '当轮回复',
+    ...overrides
+  })
+
+  it('collects the worker-mail reply after the delivered anchor when settled', () => {
+    const entries = [...anchorTurn, userMail('worker_done task-1'), assistant('后续结果 A')]
+    const scan = scanFollowUpReplies(entries, makeCtx(), new Set(['当轮回复']), true)
+    assert.deepEqual(scan.replies, ['后续结果 A'])
+    assert.equal(scan.superseded, false)
+  })
+
+  it('treats only the last assistant message of a follow-up turn as user-facing', () => {
+    const entries = [
+      ...anchorTurn,
+      userMail('worker_done task-1'),
+      assistant('过程说明'),
+      assistant('后续结果 A')
+    ]
+    const scan = scanFollowUpReplies(entries, makeCtx(), new Set(['当轮回复']), true)
+    assert.deepEqual(scan.replies, ['后续结果 A'])
+  })
+
+  it('never resends the anchor text or an already-delivered text', () => {
+    const entries = [
+      ...anchorTurn,
+      userMail('worker_done task-1'),
+      assistant('当轮回复'),
+      assistant('后续结果 A')
+    ]
+    const scan = scanFollowUpReplies(entries, makeCtx(), new Set(['当轮回复', '后续结果 A']), true)
+    assert.deepEqual(scan.replies, [])
+  })
+
+  it('stops at a new Feishu subject but keeps earlier worker replies', () => {
+    const entries = [
+      ...anchorTurn,
+      userMail('worker_done task-1'),
+      assistant('后续结果 A'),
+      userMail('Feishu subject-2', '新的飞书消息'),
+      assistant('新回合回复')
+    ]
+    const scan = scanFollowUpReplies(entries, makeCtx(), new Set(['当轮回复']), true)
+    assert.deepEqual(scan.replies, ['后续结果 A'])
+    assert.equal(scan.superseded, true)
+  })
+
+  it('holds the open turn until settled, but completed turns count immediately', () => {
+    const entries = [
+      ...anchorTurn,
+      userMail('worker_done task-1'),
+      assistant('后续结果 A'),
+      userMail('worker_done task-2'),
+      assistant('后续结果 B（进行中）')
+    ]
+    const working = scanFollowUpReplies(entries, makeCtx(), new Set(['当轮回复']), false)
+    assert.deepEqual(working.replies, ['后续结果 A'])
+    const settled = scanFollowUpReplies(entries, makeCtx(), new Set(['当轮回复']), true)
+    assert.deepEqual(settled.replies, ['后续结果 A', '后续结果 B（进行中）'])
+  })
+
+  it('re-anchors by delivered text after the anchor user entry rolled out of the window', () => {
+    const entries = [
+      assistant('更早的过程'),
+      assistant('当轮回复'),
+      userMail('worker_done task-1'),
+      assistant('后续结果 A')
+    ]
+    const scan = scanFollowUpReplies(entries, makeCtx(), new Set(['当轮回复']), true)
+    assert.deepEqual(scan.replies, ['后续结果 A'])
+  })
+
+  it('anchors terminal-input turns via the rolling-window baseline overlap', () => {
+    const baseline: OrcaReadEntry[] = [
+      { kind: 'message', role: 'user', text: '旧输入' },
+      { kind: 'message', role: 'assistant', text: '旧回复' }
+    ]
+    const entries: OrcaReadEntry[] = [
+      ...baseline,
+      { kind: 'message', role: 'user', text: '新输入（终端）' },
+      assistant('当轮回复'),
+      userMail('worker_done task-1'),
+      assistant('后续结果 A')
+    ]
+    const ctx = makeCtx({ mailSubject: undefined, terminalBaseline: baseline })
+    const scan = scanFollowUpReplies(entries, ctx, new Set(['当轮回复']), true)
+    assert.deepEqual(scan.replies, ['后续结果 A'])
+  })
+
+  const doneShow: OrcaShowResult = {
+    places: [{ orcaSessionId: 'sess-1', kind: 'chat', agent: 'claude', state: 'done' }]
+  }
+  const doneRead = (entries: OrcaReadEntry[]): OrcaReadResult => ({ state: 'done', entries })
+  const scriptedInspect = (
+    snapshots: Array<{ show: OrcaShowResult | null; read: OrcaReadResult | null }>
+  ) => {
+    let i = 0
+    return async () => snapshots[Math.min(i++, snapshots.length - 1)]!
+  }
+
+  it('delivers the same follow-up text only once across repeated polls', async () => {
+    const entries = [...anchorTurn, userMail('worker_done task-1'), assistant('后续结果 A')]
+    const delivered: string[] = []
+    const outcome = await watchForFollowUpReplies(makeCtx(), {
+      signal: AbortSignal.timeout(5000),
+      timeoutMs: 800,
+      pollMs: 250,
+      inspect: scriptedInspect([{ show: doneShow, read: doneRead(entries) }]),
+      onFollowUp: (text) => {
+        delivered.push(text)
+      }
+    })
+    assert.deepEqual(delivered, ['后续结果 A'])
+    assert.equal(outcome, 'expired')
+  })
+
+  it('caps follow-up cards at 3 per turn', async () => {
+    const entries = [...anchorTurn]
+    for (const label of ['A', 'B', 'C', 'D']) {
+      entries.push(userMail(`worker_done task-${label}`), assistant(`后续结果 ${label}`))
+    }
+    const delivered: string[] = []
+    const outcome = await watchForFollowUpReplies(makeCtx(), {
+      signal: AbortSignal.timeout(5000),
+      timeoutMs: 3000,
+      pollMs: 250,
+      inspect: scriptedInspect([{ show: doneShow, read: doneRead(entries) }]),
+      onFollowUp: (text) => {
+        delivered.push(text)
+      }
+    })
+    assert.deepEqual(delivered, ['后续结果 A', '后续结果 B', '后续结果 C'])
+    assert.equal(outcome, 'limit-reached')
+  })
+
+  it('stops watching when a new Feishu turn appears in the transcript', async () => {
+    const before = [...anchorTurn, userMail('worker_done task-1'), assistant('后续结果 A')]
+    const after = [...before, userMail('Feishu subject-2', '新的飞书消息'), assistant('新回合回复')]
+    const delivered: string[] = []
+    const outcome = await watchForFollowUpReplies(makeCtx(), {
+      signal: AbortSignal.timeout(5000),
+      timeoutMs: 3000,
+      pollMs: 250,
+      inspect: scriptedInspect([
+        { show: doneShow, read: doneRead(before) },
+        { show: doneShow, read: doneRead(after) }
+      ]),
+      onFollowUp: (text) => {
+        delivered.push(text)
+      }
+    })
+    assert.deepEqual(delivered, ['后续结果 A'])
+    assert.equal(outcome, 'superseded')
+  })
+
+  it('waits for the session to settle before delivering the open turn', async () => {
+    const entries = [...anchorTurn, userMail('worker_done task-1'), assistant('后续结果 A')]
+    const workingShow: OrcaShowResult = {
+      places: [{ orcaSessionId: 'sess-1', kind: 'chat', agent: 'claude', state: 'working' }]
+    }
+    const delivered: string[] = []
+    const outcome = await watchForFollowUpReplies(makeCtx(), {
+      signal: AbortSignal.timeout(5000),
+      timeoutMs: 900,
+      pollMs: 250,
+      inspect: scriptedInspect([
+        { show: workingShow, read: { state: 'working', entries } },
+        { show: doneShow, read: doneRead(entries) }
+      ]),
+      onFollowUp: (text) => {
+        delivered.push(text)
+      }
+    })
+    assert.deepEqual(delivered, ['后续结果 A'])
+    assert.equal(outcome, 'expired')
+  })
+
+  it('ends cancelled when the pipeline aborts the watch', async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 300)
+    try {
+      const outcome = await watchForFollowUpReplies(makeCtx(), {
+        signal: controller.signal,
+        timeoutMs: 5000,
+        pollMs: 250,
+        inspect: scriptedInspect([{ show: doneShow, read: doneRead(anchorTurn) }]),
+        onFollowUp: () => assert.fail('must not deliver without a new reply')
+      })
+      assert.equal(outcome, 'cancelled')
+    } finally {
+      clearTimeout(timer)
+    }
+  })
+
+  it('ends unavailable after repeated inspection failures', async () => {
+    const outcome = await watchForFollowUpReplies(makeCtx(), {
+      signal: AbortSignal.timeout(5000),
+      timeoutMs: 3000,
+      pollMs: 250,
+      inspect: scriptedInspect([{ show: null, read: null }]),
+      onFollowUp: () => assert.fail('must not deliver without a transcript')
+    })
+    assert.equal(outcome, 'unavailable')
   })
 })

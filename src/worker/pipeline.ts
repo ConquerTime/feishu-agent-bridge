@@ -10,7 +10,7 @@ import type {
 } from '../shared/types'
 import type { AgentRegistry } from './agents/adapters'
 import { shareOrcaArtifact } from './agents/orcaArtifacts'
-import { listSelectableChats, watchForLateReply } from './agents/orcaSessionRunner'
+import { listSelectableChats, watchForFollowUpReplies, watchForLateReply } from './agents/orcaSessionRunner'
 import type { AgentProcessStep, AgentStreamUpdate, LateReplyContext } from './agents/types'
 import type { CardActionPayload, CardActionResponse, FeishuBotManager } from './feishu/botManager'
 import {
@@ -77,7 +77,8 @@ interface ActiveChatExecution {
 
 const CONFIRM_TTL_MS = 5 * 60 * 1000
 const MAX_TASK_HISTORY = 50
-/** How long a timed-out turn is still watched for its eventual final reply. */
+/** How long a timed-out turn is still watched for its eventual final reply,
+ * and how long a successful turn is watched for follow-up results. */
 const LATE_REPLY_WINDOW_MS = 30 * 60 * 1000
 const LATE_REPLY_POLL_MS = 5000
 
@@ -148,6 +149,7 @@ export class MessagePipeline {
   private readonly pendingConfirms = new Map<string, PendingConfirmation>()
   private readonly recentTasks: TaskHistoryItem[] = []
   private readonly lateWatchers = new Set<AbortController>()
+  private readonly followUpWatchers = new Map<string, AbortController>()
   private readonly orca: OrcaWorkerApi
   private readonly botStore: BotStore
   private readonly sessions: SessionStore
@@ -196,6 +198,19 @@ export class MessagePipeline {
       controller.abort()
     }
     this.lateWatchers.clear()
+    for (const controller of this.followUpWatchers.values()) {
+      controller.abort()
+    }
+    this.followUpWatchers.clear()
+  }
+
+  /** A new Feishu task (or an explicit stop/session switch) supersedes the follow-up watch. */
+  private stopFollowUpWatch(chatKey: string): void {
+    const controller = this.followUpWatchers.get(chatKey)
+    if (controller) {
+      controller.abort()
+      this.followUpWatchers.delete(chatKey)
+    }
   }
 
   private upsertTask(task: TaskHistoryItem): void {
@@ -493,6 +508,7 @@ export class MessagePipeline {
   private cancelChatActivity(botId: string, sessionKey: string): boolean {
     let cancelledAny = false
     const chatKey = `${botId}::${sessionKey}`
+    this.stopFollowUpWatch(chatKey)
     const running = this.runningChats.get(chatKey)
     if (running) {
       running.stoppedByUser = true
@@ -606,6 +622,7 @@ export class MessagePipeline {
     if (this.isChatBusy(bot.id, sessionKey)) {
       throw new Error('Finish or cancel the current task before switching sessions.')
     }
+    this.stopFollowUpWatch(`${bot.id}::${sessionKey}`)
     if (id === null) {
       await this.sessions.clearOrcaBinding(bot.id, sessionKey)
     } else {
@@ -939,6 +956,9 @@ export class MessagePipeline {
         cwd: target.path
       })
       await this.sessions.clearAllOrcaBindingsForBot(bot.id)
+      for (const key of [...this.followUpWatchers.keys()]) {
+        if (key.startsWith(`${bot.id}::`)) this.stopFollowUpWatch(key)
+      }
       try {
         this.orca.panels.post('bridge.sessionsUpdated', {
           botId: bot.id,
@@ -1207,6 +1227,74 @@ export class MessagePipeline {
       })
   }
 
+  /**
+   * After a successful reply, keep watching the same Orca session for new
+   * assistant replies produced by worker/internal mail and push each as a
+   * «📩 后续结果» card: same text only once, at most 3 per turn. Reuses the
+   * late-reply window/poll cadence; cancelled when a new Feishu task starts.
+   */
+  private startFollowUpWatch(params: {
+    bot: BotConfig
+    client: Lark.Client
+    chatId: string
+    chatType: FeishuChatType
+    threadId?: string
+    replyToMessageId?: string
+    sessionKey: string
+    agentName: string
+    context: LateReplyContext
+  }): void {
+    const chatKey = `${params.bot.id}::${params.sessionKey}`
+    this.stopFollowUpWatch(chatKey)
+    const controller = new AbortController()
+    this.followUpWatchers.set(chatKey, controller)
+    const replyInThread = params.chatType === 'topic'
+    this.logs.info(
+      'pipeline',
+      `Reply delivered; watching Orca session ${params.context.orcaSessionId} for follow-up results (up to ${LATE_REPLY_WINDOW_MS / 60_000} min)`,
+      params.bot.id
+    )
+
+    void watchForFollowUpReplies(params.context, {
+      signal: controller.signal,
+      timeoutMs: LATE_REPLY_WINDOW_MS,
+      pollMs: LATE_REPLY_POLL_MS,
+      onFollowUp: async (text) => {
+        const messageId = await sendCardReply(params.client, {
+          chatId: params.chatId,
+          replyToMessageId: params.replyToMessageId,
+          replyInThread,
+          cardJson: buildReplyCard({
+            title: `${params.bot.name} · 📩 后续结果`,
+            body: text,
+            status: 'done',
+            footer: `${params.agentName} · 后续补发`
+          })
+        })
+        this.logs.info(
+          'pipeline',
+          `Delivered follow-up result (${text.length} chars, message=${messageId ?? 'unknown'})`,
+          params.bot.id
+        )
+      }
+    })
+      .then((outcome) => {
+        this.logs.info('pipeline', `Follow-up watch ended: ${outcome}`, params.bot.id)
+      })
+      .catch((err) => {
+        this.logs.warn(
+          'pipeline',
+          `Follow-up watch failed: ${err instanceof Error ? err.message : String(err)}`,
+          params.bot.id
+        )
+      })
+      .finally(() => {
+        if (this.followUpWatchers.get(chatKey) === controller) {
+          this.followUpWatchers.delete(chatKey)
+        }
+      })
+  }
+
   private async executeAgentTask(params: {
     bot: BotConfig
     client: Lark.Client
@@ -1254,6 +1342,8 @@ export class MessagePipeline {
       taskId
     }
     this.runningChats.set(chatKey, execState)
+    // A new Feishu task on this chat supersedes any follow-up watch on the previous turn.
+    this.stopFollowUpWatch(chatKey)
 
     const timeoutMs = params.bot.timeoutSec * 1000
     let timedOut = false
@@ -1608,6 +1698,22 @@ export class MessagePipeline {
           `Feishu Bot "${params.bot.name}" — Task Failed`,
           result.error || 'Agent execution failed'
         )
+      }
+
+      // The reply is out; worker/internal mail may still produce new assistant
+      // replies in the same Orca session. Push them as «📩 后续结果» cards.
+      if (result.ok && result.followUp) {
+        this.startFollowUpWatch({
+          bot: params.bot,
+          client: params.client,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          replyToMessageId: params.replyToMessageId,
+          sessionKey: params.sessionKey,
+          agentName: adapter.displayName,
+          context: result.followUp
+        })
       }
 
       this.upsertTask({

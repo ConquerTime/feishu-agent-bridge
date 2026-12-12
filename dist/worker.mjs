@@ -134694,7 +134694,17 @@ ${FEISHU_RULES}`;
             ok: true,
             text: finalReply,
             steps: latestSteps,
-            processNotes: latestNotes
+            processNotes: latestNotes,
+            followUp: {
+              orcaSessionId: activeBinding.orcaSessionId,
+              orcaSurface: activeBinding.orcaSurface,
+              worktreeId: wt.id,
+              agentId: resolvedAgentForPoll,
+              environment: envName,
+              mailSubject,
+              terminalBaseline,
+              lastStreamed: finalReply
+            }
           }
         };
       }
@@ -134792,6 +134802,119 @@ async function watchForLateReply(ctx, opts) {
   return opts.signal.aborted ? "cancelled" : "expired";
 }
 __name(watchForLateReply, "watchForLateReply");
+function locateFollowUpAnchor(entries, ctx) {
+  let start = 0;
+  if (!ctx.mailSubject && ctx.terminalBaseline.length) {
+    let overlap = Math.min(entries.length, ctx.terminalBaseline.length);
+    while (overlap && !isBaselineMatch(ctx.terminalBaseline, entries, overlap)) overlap--;
+    start = overlap;
+  }
+  const userIdx = entries.findIndex(
+    (e, i) => i >= start && e.kind === "message" && e.role === "user" && (!ctx.mailSubject || Boolean(e.text?.split("\n").includes(`Subject: ${ctx.mailSubject}`)))
+  );
+  const isAssistant = /* @__PURE__ */ __name((e) => e.kind === "message" && e.role === "assistant" && typeof e.text === "string" && e.text.trim().length > 0, "isAssistant");
+  if (userIdx >= 0) {
+    let lastAssistant = -1;
+    let exactMatch = -1;
+    for (let i = userIdx + 1; i < entries.length; i++) {
+      const e = entries[i];
+      if (e.kind === "message" && e.role === "user") break;
+      if (isAssistant(e)) {
+        lastAssistant = i;
+        if (e.text.trim() === ctx.lastStreamed) exactMatch = i;
+      }
+    }
+    return exactMatch >= 0 ? exactMatch : lastAssistant >= 0 ? lastAssistant : userIdx;
+  }
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (isAssistant(e) && e.text.trim() === ctx.lastStreamed) return i;
+  }
+  return -1;
+}
+__name(locateFollowUpAnchor, "locateFollowUpAnchor");
+function scanFollowUpReplies(entries, ctx, delivered, settled) {
+  const anchorIdx = locateFollowUpAnchor(entries, ctx);
+  if (anchorIdx < 0) return { replies: [], superseded: false };
+  const replies = [];
+  let superseded = false;
+  let segmentLast = "";
+  const flush = /* @__PURE__ */ __name(() => {
+    if (segmentLast && !delivered.has(segmentLast)) replies.push(segmentLast);
+    segmentLast = "";
+  }, "flush");
+  for (let i = anchorIdx + 1; i < entries.length; i++) {
+    const e = entries[i];
+    if (e.kind === "message" && e.role === "user") {
+      flush();
+      if (e.text?.split("\n").some((line) => line.startsWith("Subject: Feishu "))) {
+        superseded = true;
+        break;
+      }
+      continue;
+    }
+    if (e.kind === "message" && e.role === "assistant" && typeof e.text === "string") {
+      const text = e.text.trim();
+      if (text) segmentLast = text;
+    }
+  }
+  if (!superseded && settled) flush();
+  return { replies, superseded };
+}
+__name(scanFollowUpReplies, "scanFollowUpReplies");
+async function watchForFollowUpReplies(ctx, opts) {
+  const inspectOverride = opts.inspect;
+  const orcaBin = inspectOverride ? null : await resolveOrcaBinary();
+  if (!inspectOverride && !orcaBin) return "unavailable";
+  const deadline = Date.now() + Math.max(0, opts.timeoutMs);
+  const pollMs = Math.max(250, opts.pollMs ?? 5e3);
+  const maxCards = Math.max(1, opts.maxCards ?? 3);
+  const delivered = /* @__PURE__ */ new Set([ctx.lastStreamed]);
+  let anchorText = ctx.lastStreamed;
+  let sent = 0;
+  let missingSession = 0;
+  let missingPlace = 0;
+  while (!opts.signal.aborted && Date.now() < deadline) {
+    await sleep(pollMs, opts.signal);
+    if (opts.signal.aborted) break;
+    const { show, read } = inspectOverride ? await inspectOverride(ctx.orcaSessionId, opts.signal, ctx.environment) : await inspectSession(orcaBin, ctx.orcaSessionId, opts.signal, ctx.environment);
+    if (!show || !read) {
+      missingSession += 1;
+      if (missingSession >= 3) return "unavailable";
+      continue;
+    }
+    missingSession = 0;
+    const places = show.places ?? [];
+    const place = places.find(
+      (p) => p.orcaSessionId && normalizeUuid(p.orcaSessionId) === ctx.orcaSessionId
+    ) ?? places.find(
+      (p) => p.kind === ctx.orcaSurface && (!ctx.agentId || p.agent === ctx.agentId) && (!ctx.worktreeId || !p.worktreeId || p.worktreeId === ctx.worktreeId)
+    );
+    if (!place) {
+      missingPlace += 1;
+      if (missingPlace >= 3) return "unavailable";
+      continue;
+    }
+    missingPlace = 0;
+    const settled = place.state === "done" && read.state !== "working";
+    const scan = scanFollowUpReplies(
+      read.entries ?? [],
+      { ...ctx, lastStreamed: anchorText },
+      delivered,
+      settled
+    );
+    for (const text of scan.replies) {
+      await opts.onFollowUp(text);
+      delivered.add(text);
+      anchorText = text;
+      sent += 1;
+      if (sent >= maxCards) return "limit-reached";
+    }
+    if (scan.superseded) return "superseded";
+  }
+  return opts.signal.aborted ? "cancelled" : "expired";
+}
+__name(watchForFollowUpReplies, "watchForFollowUpReplies");
 
 // src/worker/agents/adapters.ts
 var OrcaAgentAdapter = class {
@@ -137930,6 +138053,7 @@ var MessagePipeline = class {
   pendingConfirms = /* @__PURE__ */ new Map();
   recentTasks = [];
   lateWatchers = /* @__PURE__ */ new Set();
+  followUpWatchers = /* @__PURE__ */ new Map();
   orca;
   botStore;
   sessions;
@@ -137967,6 +138091,18 @@ var MessagePipeline = class {
       controller.abort();
     }
     this.lateWatchers.clear();
+    for (const controller of this.followUpWatchers.values()) {
+      controller.abort();
+    }
+    this.followUpWatchers.clear();
+  }
+  /** A new Feishu task (or an explicit stop/session switch) supersedes the follow-up watch. */
+  stopFollowUpWatch(chatKey) {
+    const controller = this.followUpWatchers.get(chatKey);
+    if (controller) {
+      controller.abort();
+      this.followUpWatchers.delete(chatKey);
+    }
   }
   upsertTask(task) {
     const idx = this.recentTasks.findIndex((t) => t.id === task.id);
@@ -138199,6 +138335,7 @@ ${enriched.warnings.join("\n")}` : "";
   cancelChatActivity(botId, sessionKey) {
     let cancelledAny = false;
     const chatKey = `${botId}::${sessionKey}`;
+    this.stopFollowUpWatch(chatKey);
     const running = this.runningChats.get(chatKey);
     if (running) {
       running.stoppedByUser = true;
@@ -138288,6 +138425,7 @@ ${enriched.warnings.join("\n")}` : "";
     if (this.isChatBusy(bot.id, sessionKey)) {
       throw new Error("Finish or cancel the current task before switching sessions.");
     }
+    this.stopFollowUpWatch(`${bot.id}::${sessionKey}`);
     if (id === null) {
       await this.sessions.clearOrcaBinding(bot.id, sessionKey);
     } else {
@@ -138548,6 +138686,9 @@ ${enriched.warnings.join("\n")}` : "";
         cwd: target.path
       });
       await this.sessions.clearAllOrcaBindingsForBot(bot.id);
+      for (const key of [...this.followUpWatchers.keys()]) {
+        if (key.startsWith(`${bot.id}::`)) this.stopFollowUpWatch(key);
+      }
       try {
         this.orca.panels.post("bridge.sessionsUpdated", {
           botId: bot.id,
@@ -138781,6 +138922,59 @@ ${enriched.warnings.join("\n")}` : "";
       this.lateWatchers.delete(controller);
     });
   }
+  /**
+   * After a successful reply, keep watching the same Orca session for new
+   * assistant replies produced by worker/internal mail and push each as a
+   * «📩 后续结果» card: same text only once, at most 3 per turn. Reuses the
+   * late-reply window/poll cadence; cancelled when a new Feishu task starts.
+   */
+  startFollowUpWatch(params) {
+    const chatKey = `${params.bot.id}::${params.sessionKey}`;
+    this.stopFollowUpWatch(chatKey);
+    const controller = new AbortController();
+    this.followUpWatchers.set(chatKey, controller);
+    const replyInThread = params.chatType === "topic";
+    this.logs.info(
+      "pipeline",
+      `Reply delivered; watching Orca session ${params.context.orcaSessionId} for follow-up results (up to ${LATE_REPLY_WINDOW_MS / 6e4} min)`,
+      params.bot.id
+    );
+    void watchForFollowUpReplies(params.context, {
+      signal: controller.signal,
+      timeoutMs: LATE_REPLY_WINDOW_MS,
+      pollMs: LATE_REPLY_POLL_MS,
+      onFollowUp: /* @__PURE__ */ __name(async (text) => {
+        const messageId = await sendCardReply(params.client, {
+          chatId: params.chatId,
+          replyToMessageId: params.replyToMessageId,
+          replyInThread,
+          cardJson: buildReplyCard({
+            title: `${params.bot.name} \xB7 \u{1F4E9} \u540E\u7EED\u7ED3\u679C`,
+            body: text,
+            status: "done",
+            footer: `${params.agentName} \xB7 \u540E\u7EED\u8865\u53D1`
+          })
+        });
+        this.logs.info(
+          "pipeline",
+          `Delivered follow-up result (${text.length} chars, message=${messageId ?? "unknown"})`,
+          params.bot.id
+        );
+      }, "onFollowUp")
+    }).then((outcome) => {
+      this.logs.info("pipeline", `Follow-up watch ended: ${outcome}`, params.bot.id);
+    }).catch((err) => {
+      this.logs.warn(
+        "pipeline",
+        `Follow-up watch failed: ${err instanceof Error ? err.message : String(err)}`,
+        params.bot.id
+      );
+    }).finally(() => {
+      if (this.followUpWatchers.get(chatKey) === controller) {
+        this.followUpWatchers.delete(chatKey);
+      }
+    });
+  }
   async executeAgentTask(params) {
     const adapter = this.agents.getAdapter(params.agentId);
     if (!adapter) return;
@@ -138804,6 +138998,7 @@ ${enriched.warnings.join("\n")}` : "";
       taskId
     };
     this.runningChats.set(chatKey, execState);
+    this.stopFollowUpWatch(chatKey);
     const timeoutMs = params.bot.timeoutSec * 1e3;
     let timedOut = false;
     const timeoutTimer = setTimeout(() => {
@@ -139104,6 +139299,19 @@ ${footer}`;
           `Feishu Bot "${params.bot.name}" \u2014 Task Failed`,
           result.error || "Agent execution failed"
         );
+      }
+      if (result.ok && result.followUp) {
+        this.startFollowUpWatch({
+          bot: params.bot,
+          client: params.client,
+          chatId: params.chatId,
+          chatType: params.chatType,
+          threadId: params.threadId,
+          replyToMessageId: params.replyToMessageId,
+          sessionKey: params.sessionKey,
+          agentName: adapter.displayName,
+          context: result.followUp
+        });
       }
       this.upsertTask({
         id: taskId,
