@@ -49,9 +49,10 @@ export interface LateReplyTurnSnapshot {
 }
 
 /**
- * Where to keep looking for the final reply of a turn that outlived the task
- * timeout. Only populated when the poll loop had already started delivering
- * the prompt into an Orca session.
+ * Where to keep looking for assistant replies of a turn that outlived the task
+ * timeout (`lateReply`), or for follow-up replies after the turn's reply was
+ * already delivered (`followUp`). Only populated when the poll loop had already
+ * started delivering the prompt into an Orca session.
  */
 export interface LateReplyContext {
   orcaSessionId: string
@@ -76,6 +77,8 @@ export interface AgentRunResult {
   exitCode?: number | null
   error?: string
   lateReply?: LateReplyContext
+  /** On success: where to watch for follow-up replies (worker/internal mail) after the delivered answer. */
+  followUp?: LateReplyContext
 }
 
 export interface AgentAdapter {

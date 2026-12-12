@@ -24,7 +24,7 @@ interface OrcaCliEnvelope<T = unknown> {
   error?: { code?: string; message?: string }
 }
 
-interface OrcaReadEntry {
+export interface OrcaReadEntry {
   kind?: 'message' | 'error' | 'tool' | string
   role?: 'user' | 'assistant' | string
   name?: string
@@ -32,7 +32,7 @@ interface OrcaReadEntry {
   text?: string
 }
 
-interface OrcaReadResult {
+export interface OrcaReadResult {
   orcaSessionId?: string
   kind?: 'chat' | 'terminal'
   entries?: OrcaReadEntry[]
@@ -51,7 +51,7 @@ interface OrcaShowPlace {
   updatedAt?: number
 }
 
-interface OrcaShowResult {
+export interface OrcaShowResult {
   orcaSessionId?: string
   kind?: 'chat' | 'terminal'
   places?: OrcaShowPlace[]
@@ -990,7 +990,17 @@ export async function runViaOrcaWorkspaceSession(params: {
             ok: true,
             text: finalReply,
             steps: latestSteps,
-            processNotes: latestNotes
+            processNotes: latestNotes,
+            followUp: {
+              orcaSessionId: activeBinding.orcaSessionId,
+              orcaSurface: activeBinding.orcaSurface,
+              worktreeId: wt.id,
+              agentId: resolvedAgentForPoll,
+              environment: envName,
+              mailSubject,
+              terminalBaseline,
+              lastStreamed: finalReply
+            }
           }
         }
       }
@@ -1139,6 +1149,199 @@ export async function watchForLateReply(
     if (afterUser.some((e) => e.kind === 'error' && typeof e.text === 'string')) {
       return 'settled-without-reply'
     }
+  }
+
+  return opts.signal.aborted ? 'cancelled' : 'expired'
+}
+
+export type FollowUpWatchOutcome =
+  | 'superseded'
+  | 'limit-reached'
+  | 'expired'
+  | 'cancelled'
+  | 'unavailable'
+
+export interface FollowUpWatchOptions {
+  signal: AbortSignal
+  /** Upper bound for background polling, e.g. 30 minutes. */
+  timeoutMs: number
+  pollMs?: number
+  /** Max follow-up cards per turn (default 3). */
+  maxCards?: number
+  onFollowUp: (text: string) => Promise<void> | void
+  /** Test seam: replaces the Orca CLI session inspection. */
+  inspect?: (
+    orcaSessionId: string,
+    signal: AbortSignal,
+    environment?: string
+  ) => Promise<{ show: OrcaShowResult | null; read: OrcaReadResult | null }>
+}
+
+export interface FollowUpScanResult {
+  /** New user-facing assistant replies after the anchor, in transcript order. */
+  replies: string[]
+  /** A newer Feishu turn started after the anchor; stop watching. */
+  superseded: boolean
+}
+
+/**
+ * Locates the already-delivered assistant reply (the anchor). The turn is
+ * found exactly like the foreground poll loop (mail subject for chat mail,
+ * rolling-window overlap for terminal input); inside it the anchor is the
+ * assistant entry matching the delivered text, or structurally the turn's last
+ * assistant message. When the anchor user entry rolled out of the window, fall
+ * back to the newest assistant entry matching the delivered text.
+ */
+function locateFollowUpAnchor(entries: OrcaReadEntry[], ctx: LateReplyContext): number {
+  let start = 0
+  if (!ctx.mailSubject && ctx.terminalBaseline.length) {
+    let overlap = Math.min(entries.length, ctx.terminalBaseline.length)
+    while (overlap && !isBaselineMatch(ctx.terminalBaseline, entries, overlap)) overlap--
+    start = overlap
+  }
+  const userIdx = entries.findIndex(
+    (e, i) =>
+      i >= start &&
+      e.kind === 'message' &&
+      e.role === 'user' &&
+      (!ctx.mailSubject || Boolean(e.text?.split('\n').includes(`Subject: ${ctx.mailSubject}`)))
+  )
+  const isAssistant = (e: OrcaReadEntry) =>
+    e.kind === 'message' && e.role === 'assistant' && typeof e.text === 'string' && e.text.trim().length > 0
+  if (userIdx >= 0) {
+    let lastAssistant = -1
+    let exactMatch = -1
+    for (let i = userIdx + 1; i < entries.length; i++) {
+      const e = entries[i]!
+      if (e.kind === 'message' && e.role === 'user') break
+      if (isAssistant(e)) {
+        lastAssistant = i
+        if (e.text!.trim() === ctx.lastStreamed) exactMatch = i
+      }
+    }
+    return exactMatch >= 0 ? exactMatch : lastAssistant >= 0 ? lastAssistant : userIdx
+  }
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!
+    if (isAssistant(e) && e.text!.trim() === ctx.lastStreamed) return i
+  }
+  return -1
+}
+
+/**
+ * Collects new user-facing assistant replies after the anchor. User entries
+ * split the transcript into turns: a user entry carrying a fresh
+ * `Subject: Feishu …` line means a new Feishu turn took over (superseded).
+ * Same semantics as the foreground poll loop: only the last assistant message
+ * of a turn is the user-facing reply. The still-open turn only counts when the
+ * session is settled; earlier turns are already complete.
+ */
+export function scanFollowUpReplies(
+  entries: OrcaReadEntry[],
+  ctx: LateReplyContext,
+  delivered: ReadonlySet<string>,
+  settled: boolean
+): FollowUpScanResult {
+  const anchorIdx = locateFollowUpAnchor(entries, ctx)
+  if (anchorIdx < 0) return { replies: [], superseded: false }
+
+  const replies: string[] = []
+  let superseded = false
+  let segmentLast = ''
+  const flush = () => {
+    if (segmentLast && !delivered.has(segmentLast)) replies.push(segmentLast)
+    segmentLast = ''
+  }
+  for (let i = anchorIdx + 1; i < entries.length; i++) {
+    const e = entries[i]!
+    if (e.kind === 'message' && e.role === 'user') {
+      flush()
+      if (e.text?.split('\n').some((line) => line.startsWith('Subject: Feishu '))) {
+        superseded = true
+        break
+      }
+      continue
+    }
+    if (e.kind === 'message' && e.role === 'assistant' && typeof e.text === 'string') {
+      const text = e.text.trim()
+      if (text) segmentLast = text
+    }
+  }
+  if (!superseded && settled) flush()
+  return { replies, superseded }
+}
+
+/**
+ * After a turn's reply was delivered successfully, keeps watching the same
+ * Orca session for new assistant replies produced by worker/internal mail and
+ * reports each unseen reply at most once (at most `maxCards` per turn). Stops
+ * when a new Feishu turn appears in the transcript, the card limit is reached,
+ * or the window expires. The anchor advances to the newest delivered reply so
+ * the watch survives the rolling read window.
+ */
+export async function watchForFollowUpReplies(
+  ctx: LateReplyContext,
+  opts: FollowUpWatchOptions
+): Promise<FollowUpWatchOutcome> {
+  const inspectOverride = opts.inspect
+  const orcaBin = inspectOverride ? null : await resolveOrcaBinary()
+  if (!inspectOverride && !orcaBin) return 'unavailable'
+  const deadline = Date.now() + Math.max(0, opts.timeoutMs)
+  const pollMs = Math.max(250, opts.pollMs ?? 5000)
+  const maxCards = Math.max(1, opts.maxCards ?? 3)
+  const delivered = new Set<string>([ctx.lastStreamed])
+  let anchorText = ctx.lastStreamed
+  let sent = 0
+  let missingSession = 0
+  let missingPlace = 0
+
+  while (!opts.signal.aborted && Date.now() < deadline) {
+    await sleep(pollMs, opts.signal)
+    if (opts.signal.aborted) break
+
+    const { show, read } = inspectOverride
+      ? await inspectOverride(ctx.orcaSessionId, opts.signal, ctx.environment)
+      : await inspectSession(orcaBin!, ctx.orcaSessionId, opts.signal, ctx.environment)
+    if (!show || !read) {
+      missingSession += 1
+      if (missingSession >= 3) return 'unavailable'
+      continue
+    }
+    missingSession = 0
+
+    const places = show.places ?? []
+    const place =
+      places.find(
+        (p) => p.orcaSessionId && normalizeUuid(p.orcaSessionId) === ctx.orcaSessionId
+      ) ??
+      places.find(
+        (p) =>
+          p.kind === ctx.orcaSurface &&
+          (!ctx.agentId || p.agent === ctx.agentId) &&
+          (!ctx.worktreeId || !p.worktreeId || p.worktreeId === ctx.worktreeId)
+      )
+    if (!place) {
+      missingPlace += 1
+      if (missingPlace >= 3) return 'unavailable'
+      continue
+    }
+    missingPlace = 0
+
+    const settled = place.state === 'done' && read.state !== 'working'
+    const scan = scanFollowUpReplies(
+      read.entries ?? [],
+      { ...ctx, lastStreamed: anchorText },
+      delivered,
+      settled
+    )
+    for (const text of scan.replies) {
+      await opts.onFollowUp(text)
+      delivered.add(text)
+      anchorText = text
+      sent += 1
+      if (sent >= maxCards) return 'limit-reached'
+    }
+    if (scan.superseded) return 'superseded'
   }
 
   return opts.signal.aborted ? 'cancelled' : 'expired'
